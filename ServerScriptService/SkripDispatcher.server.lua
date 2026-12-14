@@ -218,7 +218,7 @@ eventAmbilBaju.OnServerEvent:Connect(function(pemain, aksi, assetId, kategori, d
 	Logger.debug("Dispatcher", "  tipe:", tostring(dataItem and dataItem.tipe),
 		"| slotKunci:", tostring(dataItem and dataItem.slotKunci),
 		"| sumber:", tostring(dataItem and dataItem.sumber))
-
+	if pemain:GetAttribute("OutfitSibuk") then return end
 	local karakter = pemain.Character
 	if not karakter or not karakter:FindFirstChild("Humanoid") then
 		Logger.warn("Dispatcher", "Karakter tidak valid untuk:", pemain.Name)
@@ -312,6 +312,11 @@ eventAmbilBaju.OnServerEvent:Connect(function(pemain, aksi, assetId, kategori, d
 					"Snapshot animasi tidak tersedia — cermin pakai folder Animate")
 			end
 		end
+		
+		-- Delete the last look right after restore, before the slow panel refill.
+		if AvatarTerakhir and type(AvatarTerakhir.hapus) == "function" then
+			pcall(function() AvatarTerakhir.hapus(pemain) end)
+		end
 
 		-- 3. Kirim profil BASELINE ke panel (bukan sekadar mengosongkannya).
 		--
@@ -362,13 +367,7 @@ eventAmbilBaju.OnServerEvent:Connect(function(pemain, aksi, assetId, kategori, d
 		end
 		eventRefreshCermin:FireClient(pemain)
 
-		-- 🆕 Reset = kembali ke avatar Roblox asli, jadi rekaman karakter
-		--    terakhir DIHAPUS. Tanpa ini, pemain akan kembali ke karakter Try
-		--    begitu ia keluar lalu masuk lagi — Reset jadi tidak lengket.
-		if AvatarTerakhir and type(AvatarTerakhir.hapus) == "function" then
-			pcall(function() AvatarTerakhir.hapus(pemain) end)
-		end
-
+		
 		EventBus.emit("reset:finished", { pemain = pemain, cocok = cocokGarisDasar })
 		Logger.info("Dispatcher", "Reset selesai untuk:", pemain.Name)
 		return
