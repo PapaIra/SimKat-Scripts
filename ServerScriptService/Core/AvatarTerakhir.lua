@@ -1,94 +1,31 @@
 -- =============================================================================
 -- CATATAN VERSI - panel aktif bersih 2026-12-01
---
 --   - Daftar bawaanDibuang yang dikirim ke klien kini DIGABUNG dari state
---     dan REKAMAN. Saat rejoin state kosong, jadi sebelumnya klien menerima
---     daftar kosong dan item bawaan muncul lagi.
---   - setBawaanDibuang() membuang entri "Bawaan" yang sudah terlanjur ada
---     di panel (urutan pesan tidak lagi menentukan hasil).
---   - Sisa kepala yang dibersihkan kini memperbarui rekaman (item Try tidak
---     hidup lagi setelah rejoin).
--- =============================================================================
+--     dan REKAMAN.
+--   - setBawaanDibuang() membuang entri "Bawaan" yang sudah terlanjur ada.
+--   - Sisa kepala yang dibersihkan kini memperbarui rekaman.
 -- =============================================================================
 -- CATATAN VERSI - Take Off bawaan persisten 2026-12-01
---
--- Take Off item bawaan sekarang PERSISTEN melintasi respawn DAN rejoin:
---   - Penanda bawaanDibuang dicatat walau penghapusan fisik gagal.
---   - Rekaman menolkan properti itu dan menyimpan daftarnya.
---   - Saat menerapkan rekaman, properti dipaksa nol.
---   - Klien memblokir entri "Bawaan" untuk properti yang bertanda.
---   - Reset mengosongkan penanda (satu-satunya jalan pemulihan).
--- =============================================================================
+--   - Take Off item bawaan sekarang PERSISTEN melintasi respawn DAN rejoin.
 -- =============================================================================
 -- CATATAN VERSI - sesi perbaikan 2026-11-28 s/d 2026-11-30
--- Konstanta versi modul: v1.0 (tidak diubah)
---
--- Perubahan sesi ini:
---   - sinkronkanTampilan(): Cermin + panel diselaraskan 0,8/2,0/3,5 detik setelah karakter siap.
---   - Rekaman memuat barang KamarPas, bagian animasi, aksesori deskripsi, dan item bundle.
---   - Animasi dipulihkan lewat petaDariAnimate/tulisIdKeAnimate AnimationsService.
---   - Diagnostik isi karakter setelah rekaman dipasang (Head/Shirt/Pants/Hair/aksesori).
+--   - sinkronkanTampilan(): Cermin + panel diselaraskan 0,8/2,0/3,5 detik.
+--   - Rekaman memuat barang KamarPas, bagian animasi, aksesori deskripsi.
+-- =============================================================================
+-- CATATAN VERSI - FASE 1 OUTFIT 2026-12-13
+--   + pertahankanBungkus(): jaga marker bundle saat Try DH di atas Full Body
+--   + simpan() memanggil pertahankanBungkus()
+--   + rakitRekaman(): snapshot tanpa menyimpan (untuk OutfitService)
 -- =============================================================================
 -- 💾 AVATAR TERAKHIR — REKAMAN KARAKTER TERAKHIR + PENJAGA BASELINE
 --    ModuleScript di ServerScriptService.Core
--- =============================================================================
---
---  TUGAS
---    1. Merekam otomatis karakter TERAKHIR yang dipakai setiap pemain
---       (seluruh HumanoidDescription: tubuh, warna, skala, aset pakai,
---       aksesori termasuk yang berlapis, dan properti animasi) ke DataStore.
---    2. Memasang rekaman itu setiap kali karakter muncul — SPAWN maupun
---       RESPAWN — sehingga pemain masuk dengan karakter yang sama seperti
---       saat ia terakhir keluar.
---    3. Menjaga agar BASELINE (acuan tombol Reset) tetap menunjuk ke avatar
---       Roblox ASLI, bukan ke karakter Try yang sedang dipasang.
---
---  KENAPA PENJAGA BASELINE PERLU ADA
---    BaselineManager mencatat snapshot ±0,5 detik setelah penampilan selesai
---    dimuat. Karena modul ini memasang karakter Try lebih awal, snapshot itu
---    bisa saja berisi karakter Try — akibatnya tombol Reset mengembalikan
---    karakter Try, padahal yang diminta adalah avatar Roblox asli.
---    Karena itu avatar Roblox direkam LEBIH DULU, lalu dipaksakan kembali ke
---    state SESUDAH pemasangan.
---
---    BaselineManager TIDAK diubah sama sekali. Modul ini hanya menulis nilai
---    state yang memang sudah dibacanya (state.snapshot / state.garisDasar /
---    state.animasiAsli), jadi catatSnapshot(), restore(), dan cocok() tetap
---    berjalan persis seperti sebelumnya.
---
---  KAPAN DISIMPAN
---    • Setiap kali pemasangan item Try BERHASIL (dipanggil Dispatcher).
---    • Saat pemain keluar (PlayerRemoving) sebagai penutup.
---    • Saat pemain menekan Reset → rekaman DIHAPUS, supaya setelah keluar
---      dan masuk lagi ia kembali ke avatar Roblox aslinya.
---
---  KAPAN DIPASANG
---    PlayerAdded → CharacterAdded → tunggu Humanoid + penampilan selesai
---    dimuat → pasang rekaman (kalau ada).
---
---  STUDIO vs LIVE
---    DataStore hanya hidup kalau "Studio Access to API Services" dinyalakan
---    (Game Settings → Security). Kalau mati, modul ini TETAP BEKERJA lewat
---    cache memori — cukup untuk menguji alur respawn di dalam satu sesi Play.
---    Untuk menguji benar-benar keluar-masuk game di Studio, nyalakan opsi itu.
---
---  API PUBLIK
---    AvatarTerakhir.init(deps)
---    AvatarTerakhir.simpan(pemain, karakter, alasan)   → boolean
---    AvatarTerakhir.simpanSekarang(pemain, karakter, alasan) → boolean
---    AvatarTerakhir.hapus(pemain)                      → boolean
---    AvatarTerakhir.ambil(pemain)                      → data | nil
---    AvatarTerakhir.terapkan(pemain, karakter, data)   → boolean
---    AvatarTerakhir.serialkan(desc)                    → tabel
---    AvatarTerakhir.deserialkan(data)                  → HumanoidDescription
---    AvatarTerakhir.adaRekaman(pemain)                 → boolean
 -- =============================================================================
 
 local Players          = game:GetService("Players")
 local DataStoreService = game:GetService("DataStoreService")
 
 local AvatarTerakhir = {}
-AvatarTerakhir.VERSI = "v1.1"
+AvatarTerakhir.VERSI = "v1.2-fase1"
 
 -- =============================================================================
 -- 🔗 DEPENDENSI
@@ -100,63 +37,31 @@ local PlayerStateStore  = nil
 -- =============================================================================
 -- ⚙️ KONFIGURASI
 -- =============================================================================
-local NAMA_STORE          = "AvatarTerakhir_v1"
+local NAMA_STORE            = "AvatarTerakhir_v1"
 local BATAS_TUNGGU_HUMANOID = 10
 local BATAS_TUNGGU_TAMPILAN = 12
-local JEDA_TULIS_MINIMAL    = 6      -- batas tulis DataStore per pemain (detik)
-local JEDA_TEGASKAN         = { 0, 1.5, 3.0 }  -- kapan baseline dipaksakan
---    Jeda pertama SENGAJA 0,8 detik, bukan 0: pada jeda 0 klon dibuat saat
---    mesh tubuh baru masih dimuat, sehingga Cermin sempat menampilkan karakter
---    yang tampak belum berpakaian. Menyalin setelah aset siap membuat Cermin
---    langsung menampilkan bentuk akhirnya.
-local JEDA_SINKRON          = { 0.8, 2.0, 3.5 }  -- kapan Cermin diminta menyalin ulang
+local JEDA_TULIS_MINIMAL    = 6
+local JEDA_TEGASKAN         = { 0, 1.5, 3.0 }
+local JEDA_SINKRON          = { 0.8, 2.0, 3.5 }
 
 -- =============================================================================
--- 📋 DAFTAR PROPERTI YANG DISIMPAN
---    Sumbernya sama dengan PROP_BANDING di BaselineManager dan PROP_VALID di
---    BodyService — tidak ada nama properti yang dikarang di sini.
+-- 📋 DAFTAR PROPERTI
 -- =============================================================================
--- 🔎 Tipe setiap properti diperiksa LANGSUNG dari HumanoidDescription di build
---    ini (bukan diasumsikan). Hasilnya:
---      number → bagian tubuh, Shirt/Pants/GraphicTShirt/Face, skala, animasi
---      string → slot aksesori (Content, contohnya "123456")
---      Color3 → warna kulit
---    EyebrowAccessory & EyelashAccessory TERBUKTI tidak ada di build ini
---    ("not a valid member"), jadi sengaja tidak didaftarkan.
 local PROP_ANGKA = {
-	-- Bagian tubuh
 	"Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg",
-
-	-- Pakaian & wajah (bertipe number)
 	"Shirt", "Pants", "GraphicTShirt", "Face",
-
-	-- Skala tubuh
 	"BodyTypeScale", "HeadScale", "WidthScale",
 	"HeightScale", "DepthScale", "ProportionScale",
-
-	-- Animasi
 	"IdleAnimation", "WalkAnimation", "RunAnimation", "JumpAnimation",
 	"FallAnimation", "ClimbAnimation", "SwimAnimation", "MoodAnimation",
 }
 
--- Slot aksesori: disimpan sebagai PROPERTI SLOT, bukan lewat SetAccessories().
---    Nilainya string (Content) dan SAH berisi beberapa id dipisah koma —
---    mis. HatAccessory = "111,222". Itu bukan kerusakan, itu memang cara
---    engine menyimpan beberapa aksesori di satu slot.
---
---    Kenapa bukan SetAccessories(): diuji langsung pada avatar hidup —
---    memulihkan aksesori lewat DAFTAR membuat ApplyDescription() gagal dengan
---    "The current and new HumanoidDescription have common assets in different
---    properties", dan karakter tidak kembali sama sekali. Memulihkan lewat
---    properti slot tidak pernah memicu galat itu.
 local PROP_SLOT = {
 	"HairAccessory", "HatAccessory", "FaceAccessory",
 	"NeckAccessory", "ShouldersAccessory", "FrontAccessory",
 	"BackAccessory", "WaistAccessory",
 }
 
--- Aksesori BERLAPIS tidak punya slot klasik, jadi khusus itu tetap lewat
--- daftar — dan itu SATU-SATUNYA bagian yang memakai SetAccessories().
 local SLOT_BERLAPIS = {
 	Jacket = true, Sweater = true, Shorts = true,
 	LeftShoe = true, RightShoe = true, DressSkirt = true,
@@ -182,9 +87,9 @@ do
 	end
 end
 
-local cache          = {}   -- [userId] = data tabel
-local waktuTulis     = {}   -- [userId] = os.clock() tulis terakhir
-local tulisMenunggu  = {}   -- [userId] = true (ada tulisan terjadwal)
+local cache          = {}
+local waktuTulis     = {}
+local tulisMenunggu  = {}
 local peringatanStore = false
 
 local function log(level, ...)
@@ -230,7 +135,6 @@ function AvatarTerakhir.serialkan(desc)
 		end
 	end
 
-	-- Slot aksesori klasik — disimpan VERBATIM (boleh berisi daftar koma).
 	for _, prop in ipairs(PROP_SLOT) do
 		local ok, nilai = pcall(function() return desc[prop] end)
 		if ok and type(nilai) == "string" and nilai ~= "" then
@@ -238,7 +142,6 @@ function AvatarTerakhir.serialkan(desc)
 		end
 	end
 
-	-- Hanya aksesori BERLAPIS yang disimpan sebagai daftar.
 	local okAcc, daftar = pcall(function() return desc:GetAccessories(true) end)
 	if okAcc and type(daftar) == "table" then
 		local berlapis = {}
@@ -327,7 +230,6 @@ local function tulisSekarang(uid, data)
 		return true
 	end
 
-	-- Jangan banjiri Output dengan peringatan yang sama berulang-ulang.
 	if not peringatanStore then
 		peringatanStore = true
 		log("warn", "DataStore gagal ditulis:", tostring(err))
@@ -392,8 +294,6 @@ local function ambilDeskripsi(karakter)
 	return nil
 end
 
--- Salinan bacaFolderAnimate milik BaselineManager — supaya modul ini tidak
--- perlu mengubah BaselineManager hanya untuk membaca folder Animate.
 local function bacaAnimasi(karakter)
 	local hasil = {}
 	if not karakter then return hasil end
@@ -426,25 +326,7 @@ local function uid(pemain)
 end
 
 -- =============================================================================
--- ⚙️ API: Inisialisasi
--- =============================================================================
--- =============================================================================
 -- 🔄 SINKRONKAN TAMPILAN SETELAH REKAMAN DIPASANG
---
---    Cermin menyalin karakter pemain pada CharacterAdded — yaitu SEBELUM
---    rekaman terakhir dipasang. Akibatnya pemain melihat dua karakter berbeda:
---    karakter in game sudah memakai karakter Try, sedangkan di KamarPas masih
---    avatar Roblox asli. Karena patokannya Cermin, setiap Try tampak tidak
---    berpengaruh.
---
---    Panel klien juga menyimpan entri dari kehidupan sebelumnya. Server sudah
---    mengosongkan state-nya saat respawn, jadi entri itu tinggal bayangan —
---    KatalogState mengira item masih aktif sehingga tombol Try berubah menjadi
---    TakeOff dan pemain "tidak bisa try item apapun".
---
---    Jadi setelah rekaman terpasang: Cermin diminta menyalin ulang (beberapa
---    kali, karena aksesori baru berwujud beberapa saat setelah
---    ApplyDescription) dan panel klien diminta menyusun ulang daftarnya.
 -- =============================================================================
 local function ambilPanelBridge()
 	local folder = script.Parent
@@ -514,15 +396,6 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 	local rs = game:GetService("ReplicatedStorage")
 	local evCermin = rs:FindFirstChild("RefreshCermin")
 
-	-- 🧽 Panel dikosongkan PALING AWAL — saat pemain masih menyimak perubahan
-	--    karakter — bukan 1,2 detik kemudian ketika panel sudah terisi lagi dan
-	--    kedipannya jadi mencolok.
-	--
-	--    HANYA kalau memang tidak ada rekaman yang dipulihkan. Kalau rekaman
-	--    ada, entri panel yang lama sudah mewakili profil yang sama; membiarkan-
-	--    nya membuat penanda Full Body Try tetap hidup di KatalogState klien,
-	--    sehingga deteksi bawaan tidak menyedot tubuh Try ke panel — dan tombol
-	--    Try tidak berubah menjadi TakeOff.
 	if bersihkanPanel then
 		task.spawn(function()
 			if pemain.Character ~= karakter then return end
@@ -537,16 +410,8 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 		task.delay(jeda, function()
 			if pemain.Character ~= karakter then return end
 
-			-- 🧾 Kirim daftar bawaan yang sudah di-Take Off ke klien.
-			--    Tanpa ini, klien membaca deskripsi avatar Roblox lagi dan
-			--    memunculkan item baseline yang sudah dilepas setiap rejoin.
 			if jeda == JEDA_SINKRON[1] then
 				local PanelB0 = ambilPanelBridge()
-
-				-- Sumber utama: STATE (sesi berjalan). Tapi saat rejoin state baru
-				-- dan kosong — penanda sebenarnya ada di REKAMAN. Dulu yang dikirim
-				-- hanya state, sehingga klien menerima daftar KOSONG dan item
-				-- bawaan yang sudah di-Take Off muncul lagi.
 				local PStore0 = PlayerStateStore
 				if type(PStore0) ~= "table" then
 					local okR, modulR = pcall(function()
@@ -557,7 +422,6 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 
 				local gabung = {}
 				if type(PStore0) == "table" then
-					if type(PStore0.tanamCadangan) == "function" then end
 					local dariState = PStore0.bawaanDibuang and PStore0.bawaanDibuang(pemain) or nil
 					if type(dariState) == "table" then
 						for prop, nilai in pairs(dariState) do
@@ -576,12 +440,6 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 				end
 			end
 
-			-- ♻️ Pulihkan item KamarPas yang dipasang SEBELUM respawn.
-			--    Deskripsi hanya memuat aset yang tercatat di dalamnya; rambut,
-			--    baju, dan aksesori tambahan hidup sebagai objek fisik + catatan
-			--    di state. Tanpa langkah ini karakter Try kembali tanpa aset
-			--    tambahan yang sudah dicoba. Hanya pada kesempatan pertama —
-			--    cadangannya sudah dikonsumsi setelah itu.
 			local PhysInst = ambilPhysicalInstaller()
 			if jeda == JEDA_SINKRON[1] and PhysInst
 				and type(PhysInst.pulihkanCadangan) == "function" then
@@ -592,21 +450,8 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 				if okPulih then
 					local entriAman = (type(entri) == "table") and entri or {}
 
-					-- 📋 Panel dikirim ULANG secara otoritatif: bersihkan, lalu daftar
-					--    lengkap dari rekaman (bundle + body part + aset terbawa +
-					--    barang KamarPas). Tanpa ini klien mendeteksi sendiri dan
-					--    melihat karakter Try sebagai "bawaan" — panel tidak relevan
-					--    dan tombol Try berubah menjadi TakeOff (Try macet).
 					local BSvc = ambilBodyService()
 
-					-- 📋 Saat JOIN PERTAMA belum ada rekaman. Dulu cabang ini
-					--    dilewati, panel hanya di-clearAll lalu klien mendeteksi
-					--    sendiri — dan di klien GetAppliedDescription() selalu nil,
-					--    sehingga panel tampak KOSONG.
-					--
-					--    Sekarang server membuat profil sementara dari DESKRIPSI
-					--    YANG TERBACA DI SERVER (di klien tidak terbaca), lalu
-					--    mengirimnya sebagai daftar lengkap.
 					local rekamanPakai = rekaman
 					if type(rekamanPakai) ~= "table" then
 						local okDesc, descNow = pcall(function()
@@ -635,7 +480,6 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 							log("warn", "Gagal mengirim profil lengkap ke panel:", pemain.Name)
 						end
 					elseif #entriAman > 0 then
-						-- Cadangan: kirim entri barang saja
 						local PanelBridge = ambilPanelBridge()
 						if PanelBridge then
 							for _, e in ipairs(entriAman) do
@@ -662,8 +506,6 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 				end
 			end
 
-			-- 🧭 Objek fisik dipaksa sama dengan isi deskripsi SEBELUM Cermin
-			--    menyalin karakter, supaya klon tidak mewarisi keadaan lama.
 			if PhysInst and type(PhysInst.selaraskanAksesori) == "function" then
 				pcall(function() PhysInst.selaraskanAksesori(pemain, karakter) end)
 			end
@@ -672,12 +514,6 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 				pcall(function() evCermin:FireClient(pemain) end)
 			end
 
-			-- 🔎 Diagnostik pada kesempatan terakhir: memastikan rekaman benar-
-			--    benar MENEMPEL di karakter, bukan hanya "dilaporkan berhasil".
-			-- 🕺 Animasi dipulihkan PALING AKHIR — setelah baseline dipaksakan —
-			--    supaya tidak tertimpa oleh pengembalian Animate ke kondisi asli.
-			--    Animasi hidup di folder "Animate", bukan di deskripsi, jadi tanpa
-			--    langkah ini paket animasi Try hilang saat respawn/rejoin.
 			if jeda == JEDA_SINKRON[#JEDA_SINKRON] and rekaman
 				and type(rekaman.animasi) == "table" then
 				local ASvc = ambilAnimationsService()
@@ -723,6 +559,9 @@ local function sinkronkanTampilan(pemain, karakter, bersihkanPanel, rekaman)
 	log("debug", "Cermin & panel disinkronkan setelah karakter siap:", pemain.Name)
 end
 
+-- =============================================================================
+-- ⚙️ API: Inisialisasi
+-- =============================================================================
 function AvatarTerakhir.init(deps)
 	deps = deps or {}
 	Logger           = deps.Logger
@@ -743,7 +582,6 @@ function AvatarTerakhir.init(deps)
 				return
 			end
 
-			-- Tunggu penampilan avatar Roblox selesai dimuat.
 			if not pemain:HasAppearanceLoaded() then
 				local selesai = false
 				local koneksi = pemain.CharacterAppearanceLoaded:Connect(function(k)
@@ -761,20 +599,14 @@ function AvatarTerakhir.init(deps)
 				return
 			end
 
-			-- 1. Rekam avatar Roblox ASLI sebelum apa pun dipasang.
 			local descRoblox = ambilDeskripsi(karakter)
 			local animasiRoblox = bacaAnimasi(karakter)
 
-			-- 2. Pasang rekaman terakhir (kalau ada).
 			local data = AvatarTerakhir.ambil(pemain)
 			local dipasang = false
 			if data then
 				dipasang = AvatarTerakhir.terapkan(pemain, karakter, data)
 
-				-- 🎒 Kalau rekaman memuat barang KamarPas (tersimpan dari sesi
-				--    sebelumnya maupun dari server sebelumnya saat rejoin), tanamkan
-				--    sebagai cadangan. pulihkanCadangan() nanti yang membangun
-				--    ulang objeknya — jalur yang sudah terbukti saat respawn.
 				if dipasang and type(data.barang) == "table"
 					and PlayerStateStore and type(PlayerStateStore.tanamCadangan) == "function" then
 					pcall(function()
@@ -784,8 +616,6 @@ function AvatarTerakhir.init(deps)
 					log("info", "Barang dari rekaman ditanamkan:", pemain.Name)
 				end
 
-				-- 🧾 Pengecualian bawaan juga ditanamkan walau tidak ada barang,
-				--    supaya item baseline yang sudah di-Take Off tidak kembali.
 				if dipasang and type(data.bawaanDibuang) == "table"
 					and PlayerStateStore and type(PlayerStateStore.tanamCadangan) == "function" then
 					if type(data.barang) ~= "table" then
@@ -797,17 +627,8 @@ function AvatarTerakhir.init(deps)
 				end
 			end
 
-			-- 2b. Cermin & panel menyesuaikan diri SETELAH bentuk akhir karakter
-			--     tercapai — BAIK ADA REKAMAN MAUPUN TIDAK.
-			--
-			--     Kalau hanya dijalankan saat ada rekaman, pemain yang baru pertama
-			--     masuk tidak punya rekaman; Cermin hanya menyalin sekali pada
-			--     CharacterAdded saat karakter belum selesai dibangun, lalu tampak
-			--     kosong sampai pemain menekan Reset. Itu gejala yang dilaporkan
-			--     sejak awal.
 			sinkronkanTampilan(pemain, karakter, not dipasang, data)
 
-			-- 3. Baseline HARUS tetap avatar Roblox asli, bukan karakter Try.
 			if dipasang and descRoblox then
 				for _, jeda in ipairs(JEDA_TEGASKAN) do
 					task.delay(jeda, function()
@@ -829,9 +650,6 @@ function AvatarTerakhir.init(deps)
 	end)
 
 	Players.PlayerRemoving:Connect(function(pemain)
-		-- Penutup: simpan keadaan terakhir. Kalau pemain baru saja Reset,
-		-- rekamannya sudah dihapus dan yang tersimpan adalah avatar Roblox
-		-- asli — hasilnya sama: saat masuk lagi ia memakai avatar Roblox.
 		if pemain.Character then
 			local ok, err = pcall(function()
 				AvatarTerakhir.simpanSekarang(pemain, pemain.Character, "keluar")
@@ -849,17 +667,7 @@ function AvatarTerakhir.init(deps)
 end
 
 -- =============================================================================
--- 💾 API: Simpan
--- =============================================================================
--- =============================================================================
--- 🎒 LENGKAPI REKAMAN DENGAN BARANG KAMARPAS
---
---    Deskripsi hanya memuat aset yang tercatat DI DALAMNYA. Rambut, baju, dan
---    aksesori yang dipasang lewat KamarPas hidup sebagai objek fisik + catatan
---    di PlayerStateStore. Tanpa ikut disimpan, barang-barang itu hilang begitu
---    pemain berpindah server (rejoin): karakter Try kembali tanpa aset tambahan.
---
---    Yang disimpan hanya nilai primitif supaya aman untuk DataStore.
+-- 🧹 BERSIHKAN NILAI (untuk DataStore)
 -- =============================================================================
 local function bersihkanNilai(nilai, kedalaman)
 	local tipe = type(nilai)
@@ -888,14 +696,12 @@ local function bersihkanNilai(nilai, kedalaman)
 	return hasil
 end
 
+-- =============================================================================
+-- 🎒 LENGKAPI REKAMAN DENGAN BARANG KAMARPAS
+-- =============================================================================
 local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 	if not (pemain and data) then return data end
 
-	-- 🧾 Properti bawaan yang sudah di-Take Off TIDAK BOLEH masuk rekaman.
-	--
-	--    Tanpa ini, item baseline yang sudah dilepas muncul kembali di panel
-	--    setelah rejoin, karena rekaman masih memuatnya. Hanya Reset yang
-	--    boleh mengembalikannya (Reset menghapus rekaman).
 	local PStore = PlayerStateStore
 	if type(PStore) ~= "table" then
 		local okReq, modul = pcall(function()
@@ -924,10 +730,6 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 		end
 	end
 
-	-- 🕺 Paket animasi: sumber kebenarannya folder "Animate" karakter, bukan
-	--    deskripsi. Tanpa ikut disimpan, animasi Try hilang saat pemain respawn
-	--    atau rejoin. Hanya id yang berbeda dari kondisi bawaan yang disimpan,
-	--    supaya rekaman tetap ringkas.
 	do
 		if karakter then
 			local anim = karakter:FindFirstChild("Animate")
@@ -963,12 +765,7 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 		local barang = { item = {}, slot = {}, urutan = {} }
 		local jumlah = 0
 
-		-- Kunci diambil apa adanya dari state, jadi tidak perlu menebak
-		-- bentuk normalisasi kuncinya (kunciAman milik PhysicalInstaller).
 		for kunciStr, catatan in pairs(state.item) do
-			-- ⛔ Catatan semu dari alur bawaan ("bawaan:<id>") bukan item sungguhan.
-			--    Kalau ikut disimpan lalu dipulihkan, ia tampil di panel sebagai
-			--    kotak kosong tanpa nama/gambar.
 			if type(catatan) == "table" and string.sub(tostring(kunciStr), 1, 7) ~= "bawaan:" then
 				barang.item[kunciStr] = {
 					kunci     = catatan.kunci,
@@ -999,11 +796,6 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 		end
 	end
 
-	-- 🕺 Daftar BAGIAN animasi (walk/run/swim/…). Catatan ini hidup di state
-	--    server, jadi hilang saat pemain berpindah server (rejoin) — padahal
-	--    animasinya sendiri tetap menempel. Akibatnya panel kehilangan seluruh
-	--    thumbnail bagian animasi setelah rejoin, meski respawn baik-baik saja
-	--    (state bertahan di server yang sama).
 	if state and type(state.bagianAnimasi) == "table" then
 		local bagian = {}
 		local jumlahBagian = 0
@@ -1022,9 +814,6 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 		end
 	end
 
-	-- 🧩 Item bundle yang BUKAN body part (rambut bundle, Mood, …). Daftarnya
-	--    dibuat saat Try, jadi harus ikut disimpan agar panel tetap sama setelah
-	--    respawn maupun rejoin.
 	if state and type(state.itemBundle) == "table" then
 		local paket = {}
 		local nPaket = 0
@@ -1043,12 +832,6 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 		end
 	end
 
-	-- 🧩 Seluruh aksesori yang TERCATAT DI DESKRIPSI.
-	--
-	--    prop[] di atas hanya memuat properti slot (HairAccessory, HatAccessory, …).
-	--    Rambut milik karakter bundle sering tersimpan di DAFTAR AKSESORI, bukan
-	--    di slot — sehingga tanpa ini "Stylish Girl - Hair" tidak pernah muncul
-	--    di Panel Item Aktif, dan setelah respawn/rejoin daftarnya jadi timpang.
 	if karakter then
 		local humAks = karakter:FindFirstChildOfClass("Humanoid")
 		if humAks then
@@ -1078,8 +861,6 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 		end
 	end
 
-	-- Penanda Full Body: tanpa entri bundle, panel klien tidak tahu bahwa
-	-- seluruh tubuh adalah karakter Try, lalu menyedot body part ke "Bawaan".
 	if type(dataItem) == "table" and dataItem.propertiDesc == "*" and assetId then
 		data.bungkus = { id = assetId, dataItem = bersihkanNilai(dataItem) }
 	end
@@ -1087,6 +868,41 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 	return data
 end
 
+-- =============================================================================
+-- 🧩 PERTAHANKAN MARKER BUNDLE (BARU — Fase 1)
+--
+--    `lengkapiBarang` hanya MENULIS `data.bungkus` saat Try Full Body
+--    (`dataItem.propertiDesc == "*"`). Saat Try DH di atas Full Body,
+--    `data.bungkus` jadi nil — padahal Torso masih milik bundle Full Body.
+--    Akibatnya rekaman kehilangan penanda "torso ini dari bundle X".
+--
+--    Helper ini: kalau Torso sama dengan rekaman terakhir, bawa `bungkus`.
+--    Dipakai di simpan() dan rakitRekaman() supaya konsisten.
+-- =============================================================================
+local function pertahankanBungkus(pemain, data)
+	if type(data) ~= "table" or type(data.prop) ~= "table" then return data end
+	if data.bungkus then return data end
+
+	local torsoBaru = tonumber(data.prop.Torso)
+	if not torsoBaru or torsoBaru <= 0 then return data end
+
+	local terakhir = cache[uid(pemain)]
+	if not (terakhir and terakhir.bungkus and type(terakhir.prop) == "table") then
+		return data
+	end
+
+	local torsoLama = tonumber(terakhir.prop.Torso)
+	if not torsoLama or torsoBaru ~= torsoLama then return data end
+
+	data.bungkus = terakhir.bungkus
+	log("debug", "Marker bundle dipertahankan:", pemain.Name,
+		"| id:", tostring(terakhir.bungkus.id))
+	return data
+end
+
+-- =============================================================================
+-- 💾 API: Simpan Sekarang (paksa tulis)
+-- =============================================================================
 function AvatarTerakhir.simpanSekarang(pemain, karakter, alasan)
 	if not pemain then return false end
 
@@ -1114,6 +930,9 @@ function AvatarTerakhir.simpanSekarang(pemain, karakter, alasan)
 	return true
 end
 
+-- =============================================================================
+-- 💾 API: Simpan (dengan skip optimasi untuk lepas:bawaan)
+-- =============================================================================
 function AvatarTerakhir.simpan(pemain, karakter, alasan, dataItem, assetId)
 	if not pemain then return false end
 
@@ -1123,17 +942,14 @@ function AvatarTerakhir.simpan(pemain, karakter, alasan, dataItem, assetId)
 	local data = AvatarTerakhir.serialkan(desc)
 	if not data then return false end
 	data = lengkapiBarang(pemain, data, dataItem, assetId, karakter or pemain.Character)
+	data = pertahankanBungkus(pemain, data)  -- ← BARU: jaga marker bundle
 
-	-- ✅ PRIORITAS 3: Jika alasan "lepas:" dan state item tidak berubah,
-	--    lewati pemutakhiran DataStore untuk menghindari flooding queue.
-	if alasan:match("^lepas:") then
+	if alasan:match("^lepas:") and not alasan:match("takeoff") then
 		local Store = PlayerStateStore and PlayerStateStore.peek(pemain)
 		if Store and type(Store.item) == "table" then
-			-- Bandingkan barang yang akan disimpan dengan state yang sudah ada
 			local stateItem = Store.item
 			local newItem = data.barang and data.barang.item or nil
 			if newItem and type(newItem) == "table" then
-				-- Cek apakah ada perbedaan kunci atau assetId
 				local changed = false
 				local existingKeys = {}
 				for k in pairs(stateItem) do existingKeys[k] = true end
@@ -1174,6 +990,23 @@ function AvatarTerakhir.simpan(pemain, karakter, alasan, dataItem, assetId)
 	end
 
 	return true
+end
+
+-- =============================================================================
+-- 🎒 API: RAKIT REKAMAN (snapshot tanpa menyimpan — untuk OutfitService)
+-- =============================================================================
+function AvatarTerakhir.rakitRekaman(pemain, karakter)
+	if not (pemain and karakter) then return nil end
+
+	local desc = ambilDeskripsi(karakter)
+	if not desc then return nil end
+
+	local data = AvatarTerakhir.serialkan(desc)
+	if not data then return nil end
+	data = lengkapiBarang(pemain, data, nil, nil, karakter)
+	data = pertahankanBungkus(pemain, data)
+
+	return data
 end
 
 -- =============================================================================
@@ -1244,11 +1077,6 @@ function AvatarTerakhir.terapkan(pemain, karakter, data)
 	local desc = AvatarTerakhir.deserialkan(data)
 	if not desc then return false end
 
-	-- 🧾 Properti bawaan yang sudah di-Take Off dipaksa NOL saat menerapkan.
-	--
-	--    Rekaman lama (dibuat sebelum penanda ada) masih memuat properti itu.
-	--    Tanpa pemaksaan di sini, item baseline yang sudah dilepas akan
-	--    terpasang kembali setiap rejoin.
 	if type(data.bawaanDibuang) == "table" then
 		local jumlahNol = 0
 		for prop, nilai in pairs(data.bawaanDibuang) do
@@ -1274,10 +1102,6 @@ function AvatarTerakhir.terapkan(pemain, karakter, data)
 	end)
 
 	if not ok then
-		-- Cadangan: buang aksesori berlapis, lalu coba sekali lagi.
-		-- Lebih baik pemain kembali dengan tubuh & pakaian yang benar daripada
-		-- tidak kembali sama sekali. Kegagalan di sini TIDAK boleh menjatuhkan
-		-- sesi — semuanya dibungkus pcall.
 		log("warn", "ApplyDescription rekaman gagal untuk", pemain.Name, ":",
 			tostring(err), "— mencoba ulang tanpa aksesori berlapis")
 
@@ -1306,7 +1130,6 @@ end
 
 -- =============================================================================
 -- 🛡️ API: Paksa Baseline = Avatar Roblox Asli
---    Hanya menulis state yang memang dibaca BaselineManager.restore().
 -- =============================================================================
 function AvatarTerakhir.tegaskanDasar(pemain, desc, animasi)
 	if not (pemain and desc) then return false end
@@ -1325,13 +1148,19 @@ function AvatarTerakhir.tegaskanDasar(pemain, desc, animasi)
 		state.animasiAsli = animasi
 	end
 
-	-- Log ini SENGAJA permanen: satu-satunya cara memastikan bahwa tombol Reset
-	-- benar-benar akan kembali ke avatar Roblox asli, bukan ke karakter Try.
 	log("debug", "Baseline dipaksa ke avatar Roblox asli:", pemain.Name,
 		"| Head:", tostring(acuan.Head),
 		"| HeadColor:", tostring(acuan.HeadColor))
 
 	return true
+end
+
+-- =============================================================================
+-- 🎁 API: Ambil Cache (untuk integrasi OutfitService)
+-- =============================================================================
+function AvatarTerakhir.ambilCache(pemain)
+	if not pemain then return nil end
+	return cache[uid(pemain)]
 end
 
 return AvatarTerakhir
