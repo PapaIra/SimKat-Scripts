@@ -659,7 +659,15 @@ function AvatarTerakhir.init(deps)
 			end
 		end
 	end)
-
+	game:BindToClose(function()
+		-- Flush delayed writes, then give in-flight requests time to finish.
+		for kunci in pairs(tulisMenunggu) do
+			if cache[kunci] then
+				tulisSekarang(kunci, cache[kunci])
+			end
+		end
+		task.wait(3)
+	end)
 	log("info", "Diinisialisasi" .. (storeSiap and " (DataStore aktif)"
 		or " (DataStore TIDAK aktif — memakai cache memori)"))
 
