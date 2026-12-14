@@ -1,7 +1,7 @@
 -- =============================================================================
 -- 👗 OUTFIT SERVICE — SIMPAN & MUAT OUTFIT PEMAIN
 --    ModuleScript di ServerScriptService.Services
---    Versi: v1.1-fase1a (CRUD tanpa apply)
+--    Versi: v1.2-fase1b (CRUD + pakai)
 -- =============================================================================
 --
 --  A slot stores the same record AvatarTerakhir uses, so the apply phase can
@@ -14,6 +14,7 @@
 --    OutfitService:rename(pemain, slot, namaBaru)     → (sukses, err)
 --    OutfitService:hapus(pemain, slot)                → (sukses, err)
 --    OutfitService:snapshot(pemain)                   → (rekaman, err)
+--    OutfitService:pakai(pemain, slot)                → (sukses, err)
 -- =============================================================================
 
 local Players          = game:GetService("Players")
@@ -25,7 +26,7 @@ local ServiceBase = require(script.Parent.ServiceBase)
 
 local OutfitService = setmetatable({}, { __index = ServiceBase })
 OutfitService.__index = OutfitService
-OutfitService.VERSI = "v1.1-fase1a"
+OutfitService.VERSI = "v1.2-fase1b"
 
 -- =============================================================================
 -- KONSTANTA
@@ -34,6 +35,8 @@ local MAKS_SLOT         = 6
 local MAKS_PANJANG_NAMA = 20
 local STORE_NAMA        = "Outfits_v1"
 local COOLDOWN_TULIS    = 2
+local COOLDOWN_PAKAI    = 4
+local ATRIBUT_SIBUK     = "OutfitSibuk" -- read by SkripDispatcher
 local VERSI_DATA        = 2
 
 -- =============================================================================
@@ -42,7 +45,8 @@ local VERSI_DATA        = 2
 local store = nil
 local cache = {}       -- [userId] = { versi, daftar = { ["1"] = entri } }
 local cooldown = {}    -- [userId] = os.clock() of the last write request
-local sibuk = {}       -- [userId] = true while a write is in progress
+local sibuk = {}       -- [userId] = true while a write or apply is in progress
+local cooldownPakai = {} -- [userId] = os.clock() of the last apply request
 
 -- =============================================================================
 -- KONSTRUKTOR & INIT
@@ -66,6 +70,7 @@ function OutfitService:init()
 		cache[userId] = nil
 		cooldown[userId] = nil
 		sibuk[userId] = nil
+		cooldownPakai[userId] = nil
 	end)
 
 	self:log("info", "OutfitService siap | maks slot:", MAKS_SLOT,
@@ -271,7 +276,7 @@ local function hitungItem(rekaman)
 		"Shirt", "Pants", "GraphicTShirt", "Face",
 		"HairAccessory", "HatAccessory", "FaceAccessory", "NeckAccessory",
 		"ShouldersAccessory", "FrontAccessory", "BackAccessory", "WaistAccessory",
-		}) do
+	}) do
 		catat(prop[nama])
 	end
 
@@ -397,6 +402,136 @@ function OutfitService:hapus(pemain, slot)
 
 	if sukses then
 		self:log("info", "Outfit dihapus:", pemain.Name, "| slot:", slot)
+	end
+	return sukses, err
+end
+
+-- =============================================================================
+-- API: PAKAI
+-- =============================================================================
+-- Removes objects that KamarPas added but no record owns anymore.
+local function buangSisaKamarPas(karakter)
+	local kepala = karakter:FindFirstChild("Head")
+	local daftar = karakter:GetChildren()
+	if kepala then
+		for _, anak in ipairs(kepala:GetChildren()) do
+			table.insert(daftar, anak)
+		end
+	end
+	for _, objek in ipairs(daftar) do
+		if objek:GetAttribute("DariKamarPas") then
+			objek:Destroy()
+		end
+	end
+end
+
+function OutfitService:_terapkan(pemain, karakter, rekaman)
+	local AvatarTerakhir = self.deps.AvatarTerakhir
+	local Store = self:PlayerStateStore()
+	local PhysInst = self:PhysicalInstaller()
+	local AnimSvc = self:service("AnimationsService")
+	local BodySvc = self:service("BodyService")
+	local PanelBridge = self:PanelBridge()
+
+	local function masihSama()
+		local humanoid = karakter:FindFirstChildOfClass("Humanoid")
+		return pemain.Character == karakter and humanoid ~= nil and humanoid.Health > 0
+	end
+
+	-- 1. Make sure Reset still has a baseline to return to.
+	self:BaselineManager().catatGarisDasar(pemain, karakter)
+
+	-- 2. Take off everything currently tried on (same step Reset uses).
+	if AnimSvc then
+		pcall(function() AnimSvc:hentikanEmote(pemain) end)
+	end
+	self:DescriptionManager().hapusSemuaCatatan(pemain, karakter, false)
+	if not masihSama() then return false, "Karakter berganti, coba lagi" end
+	buangSisaKamarPas(karakter)
+
+	local state = Store.get(pemain)
+	state.item, state.urutan, state.slot = {}, {}, {}
+	state.objekKamarPas, state.fisikAsli, state.template = {}, {}, {}
+	state.bawaanDibuang = {}
+	state.bagianAnimasi = {}
+	state.itemBundle = salin(rekaman.itemBundle or {})
+
+	-- 3. Description first, physical items on top of it.
+	if not AvatarTerakhir.terapkan(pemain, karakter, rekaman) then
+		PanelBridge.clearAll(pemain)
+		return false, "Outfit gagal dipasang"
+	end
+	if not masihSama() then return false, "Karakter berganti, coba lagi" end
+
+	Store.tanamCadangan(pemain, rekaman.barang or {}, rekaman.bagianAnimasi,
+		rekaman.bawaanDibuang)
+	local entri = PhysInst.pulihkanCadangan(pemain, karakter)
+	if not masihSama() then return false, "Karakter berganti, coba lagi" end
+	PhysInst.selaraskanAksesori(pemain, karakter)
+
+	-- 4. Animations live in the Animate script, not in the description.
+	if AnimSvc and type(rekaman.animasi) == "table" then
+		pcall(function()
+			AnimSvc:tulisIdKeAnimate(karakter, rekaman.animasi)
+			AnimSvc:ulangAnimate(karakter)
+			AnimSvc:kirimAnimasiKeCermin(pemain, rekaman.animasi)
+		end)
+	end
+
+	-- 5. Rebuild the active item panel (kirimProfilLengkap clears it first).
+	PanelBridge.bawaanDibuang(pemain, rekaman.bawaanDibuang or {})
+	if BodySvc then
+		BodySvc:kirimProfilLengkap(pemain, karakter, rekaman, entri)
+	end
+
+	local evCermin = game:GetService("ReplicatedStorage"):FindFirstChild("RefreshCermin")
+	if evCermin then evCermin:FireClient(pemain) end
+
+	-- 6. The outfit becomes the "last look", so it survives respawn and rejoin.
+	local bungkus = rekaman.bungkus
+	AvatarTerakhir.simpan(pemain, karakter, "outfit:pakai",
+		bungkus and bungkus.dataItem, bungkus and bungkus.id)
+
+	return true
+end
+
+function OutfitService:pakai(pemain, slot)
+	slot = cekSlot(slot)
+	if not slot then return false, "Slot tidak valid" end
+
+	local userId = uid(pemain)
+	if sibuk[userId] then
+		return false, "Sedang diproses, tunggu sebentar"
+	end
+	if os.clock() - (cooldownPakai[userId] or -math.huge) < COOLDOWN_PAKAI then
+		return false, "Terlalu cepat, tunggu sebentar"
+	end
+	cooldownPakai[userId] = os.clock()
+	sibuk[userId] = true
+
+	local ok, sukses, err = pcall(function()
+		local karakter = pemain.Character
+		local humanoid = karakter and karakter:FindFirstChildOfClass("Humanoid")
+		if not humanoid or humanoid.Health <= 0 then
+			return false, "Karakter belum siap"
+		end
+
+		local rekaman, gagal = self:ambil(pemain, slot)
+		if not rekaman then return false, gagal end
+
+		pemain:SetAttribute(ATRIBUT_SIBUK, true)
+		return self:_terapkan(pemain, karakter, rekaman)
+	end)
+
+	sibuk[userId] = nil
+	pemain:SetAttribute(ATRIBUT_SIBUK, nil)
+
+	if not ok then
+		self:log("warn", "Error saat memakai outfit:", tostring(sukses))
+		return false, "Terjadi kesalahan di server"
+	end
+	if sukses then
+		self:log("info", "Outfit dipakai:", pemain.Name, "| slot:", slot)
 	end
 	return sukses, err
 end
