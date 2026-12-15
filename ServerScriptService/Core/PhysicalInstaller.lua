@@ -215,13 +215,24 @@ local function pasangSatuObjek(state, karakter, pemain, kunci, kategori, dataIte
 	local tersingkir = nil
 	if kunciLama and kunciLama ~= kunci then
 		local catatanLama = state.item[kunciAman(kunciLama)]
-		tersingkir = {
+			tersingkir = {
 			kunci    = kunciLama,
 			dataItem = catatanLama and catatanLama.dataItem or nil,
 			kategori = catatanLama and catatanLama.kategori or nil,
 			slotKey  = slotKey,
 		}
 		PhysicalInstaller.lepas(pemain, karakter, kunciLama)
+
+		-- ADDED: forget the replaced record, otherwise it is saved and replayed as a ghost box.
+		if catatanLama and next(catatanLama.properti or {}) == nil then
+			state.item[kunciAman(kunciLama)] = nil
+			for i, k in ipairs(state.urutan) do
+				if kunciAman(k) == kunciAman(kunciLama) then
+					table.remove(state.urutan, i)
+					break
+				end
+			end
+		end
 	end
 
 	-- Kalau item yang SAMA dipasang ulang ke slot yang sama
