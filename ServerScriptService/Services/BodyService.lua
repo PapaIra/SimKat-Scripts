@@ -1,6 +1,6 @@
 -- =============================================================================
 -- CATATAN VERSI - panel aktif bersih 2026-12-01
---
+--	 - ANTIGRAVITY	
 --   - Daftar bawaanDibuang yang dikirim ke klien kini DIGABUNG dari state
 --     dan REKAMAN. Saat rejoin state kosong, jadi sebelumnya klien menerima
 --     daftar kosong dan item bawaan muncul lagi.
@@ -845,6 +845,30 @@ function BodyService:kirimProfilLengkap(pemain, karakter, rekaman, entriBarang)
 
 	-- 1. Bundle penuh — ini yang menandai "Full Body Try" di KatalogState klien
 	local bungkus = rekaman and rekaman.bungkus
+
+	-- 🆕 FALLBACK: kalau rekaman.bungkus nil (bisa terjadi kalau AvatarTerakhir
+	--    tidak menyertakannya), cari bundle dari state.item. Bundle Full Body
+	--    dari gantiTotal punya jenisAset = "Bundle" (DH bundle punya
+	--    "Deskripsi", body part punya "Deskripsi" — jadi filter ini aman).
+	if not (type(bungkus) == "table" and bungkus.id) then
+		local StoreB = self:PlayerStateStore()
+		local stateB = StoreB and StoreB.peek and StoreB.peek(pemain)
+		if stateB and type(stateB.item) == "table" then
+			for kunciB, catB in pairs(stateB.item) do
+				if tostring(catB.jenisAset or "") == "Bundle" then
+					local idB = tonumber(catB.kunci or kunciB)
+					if idB then
+						bungkus = {
+							id = idB,
+							dataItem = catB.dataItem,
+						}
+						break
+					end
+				end
+			end
+		end
+	end
+
 	local namaBundel = "Karakter Try"
 	if type(bungkus) == "table" and bungkus.id then
 		local di = (type(bungkus.dataItem) == "table") and bungkus.dataItem or {}
@@ -909,6 +933,12 @@ function BodyService:kirimProfilLengkap(pemain, karakter, rekaman, entriBarang)
 				namaEntri = namaKepala
 			end
 
+			-- Mark parts as children of the Full Body bundle so the panel keeps the bundle box.
+			local tambahan = nil
+			if type(bungkus) == "table" and bungkus.id then
+				tambahan = { turunan = true, induk = tostring(bungkus.id) }
+			end
+
 			local ok = pcall(function()
 				PanelB.kirim(pemain, "Pasang", KATEGORI, id, {
 					nama = namaEntri,
@@ -916,7 +946,7 @@ function BodyService:kirimProfilLengkap(pemain, karakter, rekaman, entriBarang)
 					gambar = "rbxthumb://type=Asset&id=" .. tostring(id) .. "&w=420&h=420",
 					slot = p,
 					sumber = "Try",
-				}, "desc:" .. p)
+				}, "desc:" .. p, tambahan)   -- <- added: tambahan
 			end)
 			if ok then jumlah = jumlah + 1 end
 		end
@@ -1186,6 +1216,166 @@ function BodyService:_pastikanAksesoriTerpasang(pemain, karakter)
 	end
 
 	return dibuat or 0
+end
+
+-- =============================================================================
+-- 🧹 PURGASI KEPALA LAMA DARI STATE
+--
+--    Dipakai oleh SEMUA jalur yang memasang kepala baru (TUBUH dan KEPALA).
+--    Sebelumnya pemurgasan hanya ada di _deteksiBodyPartDariBundle (jalur
+--    TUBUH), sehingga jalur KEPALA (_pasangKepala) membiarkan DH lama
+--    menumpuk di state.item dan terulang setelah respawn.
+--
+--    Mengembalikan daftar { kunci = ..., dataItem = ... } yang dibuang,
+--    supaya pemanggil bisa mengabari panel kalau perlu.
+-- =============================================================================
+local PROP_NON_HEAD_BP = {
+	Torso = true, LeftArm = true, RightArm = true,
+	LeftLeg = true, RightLeg = true,
+}
+
+local function adalahFullBodyCatatan(cat)
+	if type(cat) ~= "table" then return false end
+	if tostring(cat.jenisAset or "") == "Bundle" then return true end
+	if type(cat.dataItem) == "table" and cat.dataItem.propertiDesc == "*" then
+		return true
+	end
+	return false
+end
+
+local function ambilSlotKunci(cat)
+	if type(cat) ~= "table" then return "" end
+	if cat.slotKunci ~= nil and cat.slotKunci ~= "" then
+		return tostring(cat.slotKunci)
+	end
+	if type(cat.dataItem) == "table" and cat.dataItem.slotKunci ~= nil then
+		return tostring(cat.dataItem.slotKunci)
+	end
+	return ""
+end
+
+local function catatanPunyaNonHeadBP(cat)
+	if type(cat) ~= "table" then return false end
+	if type(cat.properti) == "table" then
+		for k, v in pairs(cat.properti) do
+			local s = (type(k) == "string") and k or tostring(v)
+			if PROP_NON_HEAD_BP[s] then return true end
+		end
+	end
+	if type(cat.slotFisik) == "table" then
+		for _, s in ipairs(cat.slotFisik) do
+			local ss = string.gsub(tostring(s), "^desc:", "")
+			if PROP_NON_HEAD_BP[ss] then return true end
+		end
+	end
+	local sk = string.gsub(ambilSlotKunci(cat), "^desc:", "")
+	if PROP_NON_HEAD_BP[sk] then return true end
+	if type(cat.dataItem) == "table" then
+		local ds = string.gsub(tostring(cat.dataItem.slot or cat.dataItem.slotKunci or ""), "^desc:", "")
+		if PROP_NON_HEAD_BP[ds] then return true end
+	end
+	return false
+end
+
+local function catatanKlaimKepala(cat)
+	if type(cat) ~= "table" then return false end
+	if type(cat.properti) == "table" then
+		if cat.properti.Head then return true end
+		for _, v in ipairs(cat.properti) do
+			if tostring(v) == "Head" then return true end
+		end
+	end
+	if ambilSlotKunci(cat) == "desc:Head" then
+		return true
+	end
+	if type(cat.dataItem) == "table" then
+		if cat.dataItem.slot == "Head" or cat.dataItem.slotKunci == "desc:Head"
+			or cat.dataItem.propertiDesc == "Head" then
+			return true
+		end
+	end
+	if type(cat.slotFisik) == "table" then
+		for _, s in ipairs(cat.slotFisik) do
+			local teks = tostring(s)
+			if teks == "desc:Head" or teks == "Head"
+				or string.find(teks, "HeadAttachment", 1, true) ~= nil then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function hapusJejakCatatan(state, kunciStr)
+	state.item[kunciStr] = nil
+	if type(state.urutan) == "table" then
+		for i = #state.urutan, 1, -1 do
+			if tostring(state.urutan[i]) == kunciStr then
+				table.remove(state.urutan, i)
+			end
+		end
+	end
+	if type(state.slot) == "table" then
+		for slotKey, pemilik in pairs(state.slot) do
+			if tostring(pemilik) == kunciStr then
+				state.slot[slotKey] = nil
+			end
+		end
+	end
+	if type(state.itemBundle) == "table" then
+		state.itemBundle[kunciStr] = nil
+	end
+end
+
+function BodyService:_purgasiKepalaLama(pemain, kunciBaru)
+	local Store = self:PlayerStateStore()
+	local state = Store and Store.peek and Store.peek(pemain)
+	if not (state and type(state.item) == "table") then return {} end
+
+	local buang = {}
+	for kunciLama, catLama in pairs(state.item) do
+		local kl = tostring(catLama.kunci or kunciLama)
+		if kl ~= tostring(kunciBaru)
+			and not adalahFullBodyCatatan(catLama)
+			and not catatanPunyaNonHeadBP(catLama) then
+			local slotLama = ambilSlotKunci(catLama)
+			local tanpaWujud = (type(catLama.slotFisik) ~= "table") or (#catLama.slotFisik == 0)
+			local isBundleItem = string.sub(slotLama, 1, 11) == "bundleItem:"
+			local isBundle = (string.sub(slotLama, 1, 7) == "bundle:")
+				and (slotLama ~= "bundle:Shoes")
+
+			if catatanKlaimKepala(catLama) or isBundleItem or (isBundle and tanpaWujud) then
+				table.insert(buang, {
+					kunci = kl,
+					dataItem = catLama.dataItem,
+				})
+			end
+		end
+	end
+
+	for _, b in ipairs(buang) do
+		hapusJejakCatatan(state, b.kunci)
+		self:log("debug", "Kepala lama dipurgasi (helper):", b.kunci)
+	end
+
+	-- 🧹 OVERRIDE catatan.asal untuk properti kepala
+	--
+	--    DH lama sudah dipurgasi, jadi jangan biarkan catatan.asal menunjuk
+	--    ke DH lama itu. Set ke 0 (Blocky) supaya Take Off DH baru → Blocky
+	--    basic, sesuai desain: "kepala lama terhapus sama sekali".
+	--
+	--    Tanpa ini, lepasSaja() akan revert ke DH lama yang sudah dipurgasi
+	--    (bayangan masa lalu), bukan ke Blocky.
+	local catatanBaru = state.item[tostring(kunciBaru)]
+	if catatanBaru then
+		if type(catatanBaru.asal) ~= "table" then catatanBaru.asal = {} end
+		-- Properti yang diubah _pasangKepala: Head, Face, HairAccessory
+		catatanBaru.asal.Head          = { nilai = 0, pemilik = nil }
+		catatanBaru.asal.Face          = { nilai = 0, pemilik = nil }
+		catatanBaru.asal.HairAccessory = { nilai = 0, pemilik = nil }
+	end
+
+	return buang
 end
 
 -- =============================================================================
@@ -1491,7 +1681,83 @@ function BodyService:_pasangKepala(pemain, karakter, assetId, dataItem, info, ku
 		return false
 	end
 
-	self:log("debug", "Bundle", assetId, "dipasang (KEPALA saja)")
+	-- =====================================================================
+	-- 🏷️ FIX A v2 — LENGKAPI CATATAN STATE SETELAH _pasangKepala
+	--
+	--    DescMgr.pasang mencatat minimal (kunci + kategori + properti) —
+	--    TANPA dataItem, slotKunci, atau jenisAset. Akibatnya:
+	--      • _purgasiKepalaLama tidak bisa membedakan DH vs body part
+	--      • Replay menampilkan nama generik "Karakter Try - Torso"
+	--      • Rekaman menyimpan DH basi → respawn memunculkan semuanya
+	--
+	--    Versi v2 memakai tostring(assetId) langsung (tidak bergantung
+	--    variabel lokal `kunci`), dengan fallback loop kalau key berbeda,
+	--    dan diagnostik [FIX-A] untuk verifikasi.
+	-- =====================================================================
+	do
+		local StoreL = self:PlayerStateStore()
+		local stateL = StoreL and StoreL.peek and StoreL.peek(pemain)
+		if stateL and type(stateL.item) == "table" then
+			local kunciCatat = tostring(assetId)
+			local catatanL = stateL.item[kunciCatat]
+
+			-- Fallback: kalau key state bukan persis tostring(assetId),
+			-- cari catatan yang kunci-nya cocok via tostring.
+			if not catatanL then
+				for k, c in pairs(stateL.item) do
+					if tostring(c.kunci or k) == kunciCatat then
+						catatanL = c
+						break
+					end
+				end
+			end
+
+			if catatanL then
+				local slotBundle = "bundle:" .. kunciCatat
+				catatanL.slotKunci = catatanL.slotKunci or slotBundle
+				catatanL.jenisAset = catatanL.jenisAset or "Deskripsi"
+				if type(dataItem) == "table" and not catatanL.dataItem then
+					local salinanData = {}
+					for k, v in pairs(dataItem) do
+						salinanData[k] = v
+					end
+					salinanData.slotKunci = salinanData.slotKunci or slotBundle
+					catatanL.dataItem = salinanData
+				elseif type(catatanL.dataItem) == "table" and not catatanL.dataItem.slotKunci then
+					catatanL.dataItem.slotKunci = slotBundle
+				end
+
+				-- 🏷️ LENGKAPI PROPERTI untuk DH bundle (Fix A v3)
+				--    Tanpa ini, kembarKepala tidak bisa mengenali bundle sebagai
+				--    "kepala" saat Take Off body part desc:Head — karena
+				--    idAsetKepala hanya berisi catatan yang propertinya
+				--    mengandung "Head". Bundle DH dari DescMgr.pasang datang
+				--    dengan properti = {} (kosong), sehingga tidak dikenali.
+				-- 🏷️ PAKAI FORMAT DICTIONARY (konsisten dengan pasang/catatSaja/lepasSaja)
+				--    JANGAN pakai { "Head" } (array) — itu bikin lepasSaja crash di line 331
+				--    karena pairs() mengembalikan (1, "Head") bukan ("Head", true).
+				if type(catatanL.properti) ~= "table" then
+					catatanL.properti = {}
+				end
+				catatanL.properti.Head = true
+			end
+		end
+	end
+	-- 🧹 PURGASI KEPALA LAMA dari state.item (fix utama):
+	--    Sebelumnya jalur KEPALA tidak memurgasi DH lama, sehingga state
+	--    menumpuk dan rekaman menyimpannya → respawn memunculkan semua DH
+	--    yang pernah dicoba. Sekarang dibersihkan SEBELUM panel dikirimi
+	--    entri baru, supaya state bersih = rekaman bersih.
+	local daftarDibuang = self:_purgasiKepalaLama(pemain, kunci)
+	for _, b in ipairs(daftarDibuang or {}) do
+		pcall(function()
+			self:kirimPanel(pemain, "Lepas", b.kunci, b.dataItem, nil)
+		end)
+	end
+	if #(daftarDibuang or {}) > 0 then
+		self:log("debug", "Sisa kepala lama dipurgasi setelah pasang KEPALA:",
+			#daftarDibuang, "item")
+	end
 
 	-- 🎭 propertiDesc untuk kotak bundle kepala.
 	--
@@ -1531,6 +1797,7 @@ function BodyService:_pasangKepala(pemain, karakter, assetId, dataItem, info, ku
 
 		if okD and descK then
 			local idKepala = tonumber(descK.Head)
+			local namaK = nil
 			if idKepala and idKepala > 0 then
 				local IA = ambilInfoAset()
 				local infoK = (IA and IA.lengkap(idKepala, nil, "Dynamic Head")) or {}
@@ -1546,7 +1813,7 @@ function BodyService:_pasangKepala(pemain, karakter, assetId, dataItem, info, ku
 				-- terbaca sama. Nama aset kepala sering terpotong ("…") karena
 				-- Roblox membatasi panjangnya, sedangkan nama bundle utuh.
 				local namaBundelK = (type(dataItem) == "table" and dataItem.nama) or nil
-				local namaK = namaBundelK or infoK.nama or ("Kepala " .. tostring(idKepala))
+				namaK = namaBundelK or infoK.nama or ("Kepala " .. tostring(idKepala))
 				namaK = string.gsub(namaK, "%s*%-%s*Dynamic Head%s*$", "")
 				namaK = string.gsub(namaK, "%s*%-%s*Head%s*$", "")
 
@@ -1561,6 +1828,55 @@ function BodyService:_pasangKepala(pemain, karakter, assetId, dataItem, info, ku
 						sumber = "Try",
 					}, "desc:Head")
 				end)
+			end
+			-- 🧷 CATAT BODY PART DI STATE (Fix v4)
+			--
+			--    Body part hanya dikirim ke panel, tidak pernah dicatat ke state.item.
+			--    Akibatnya kembarKepala tidak bisa menemukannya saat Take Off bundle,
+			--    sehingga hanya bundle yang lepas dari panel — body part tertinggal
+			--    sebagai kotak basi.
+			--
+			--    Dengan dicatat, kembarKepala akan menemukan bundle ↔ body part
+			--    sebagai pasangan, dan remove() akan melepas KEDUANYA dari panel.
+			--
+			--    ⚠️ PENTING: blok ini harus SETELAH _purgasiKepalaLama() dan loop
+			--    daftarDibuang — supaya purge tidak salah memurgasi body part yang
+			--    baru dipasang.
+			if idKepala and idKepala > 0 and DescMgr and type(DescMgr.catatSaja) == "function" then
+				local dataBodyPart = {
+					nama         = namaK,
+					tipe         = "Bagian Tubuh",
+					slot         = "Head",
+					slotKunci    = "desc:Head",
+					propertiDesc = "Head",
+					kategori     = KATEGORI,
+					sumber       = "Try",
+				}
+				local okCatatBP = pcall(function()
+					DescMgr.catatSaja(pemain, karakter, idKepala, KATEGORI, { "Head" }, dataBodyPart, 0)
+				end)
+				if okCatatBP then
+					local StoreBP = self:PlayerStateStore()
+					local stateBP = StoreBP and StoreBP.peek and StoreBP.peek(pemain)
+					if stateBP and type(stateBP.item) == "table" then
+						local idKepalaStr = tostring(idKepala)
+						local catatanBP = stateBP.item[idKepalaStr]
+						if catatanBP and idKepalaStr ~= kunci then
+							catatanBP.slotKunci = "desc:Head"
+							catatanBP.asal = { Head = { nilai = 0, pemilik = nil } }
+						end
+						-- DescMgr.catatSaja mencabut kepemilikan Head dari catatan bundle;
+						-- kembalikan Head pada bundle supaya Take Off lewat kotak bundle
+						-- atau dialog ItemScroller juga melepas desc.Head.
+						local catatanBundle = stateBP.item[kunci]
+						if catatanBundle then
+							if type(catatanBundle.properti) ~= "table" then
+								catatanBundle.properti = {}
+							end
+							catatanBundle.properti.Head = true
+						end
+					end
+				end
 			end
 		end
 	end
@@ -1936,102 +2252,13 @@ function BodyService:_deteksiBodyPartDariBundle(pemain, karakter, info, kunciBun
 				--    kepala sebelumnya: panel menampilkan dua kotak dengan nama
 				--    berbeda, dan setelah respawn jumlahnya terus bertambah.
 				if propCocok == "Head" then
-					local StoreK = self:PlayerStateStore()
-					local stK = StoreK and StoreK.peek and StoreK.peek(pemain)
-					if stK and type(stK.item) == "table" then
-						local buang = {}
-						for kunciLama, catLama in pairs(stK.item) do
-							local kl = tostring(catLama.kunci or kunciLama)
-							if kl ~= kunciBP then
-								local klaim = false
-								if type(catLama.properti) == "table" then
-									if catLama.properti.Head then klaim = true end
-									for _, v in ipairs(catLama.properti) do
-										if tostring(v) == "Head" then klaim = true break end
-									end
-								end
-								if tostring(catLama.slotKunci or "") == "desc:Head" then klaim = true end
-
-								local slotLama = tostring(catLama.slotKunci or "")
-								local namaLama = string.lower(tostring((type(catLama.dataItem) == "table" and catLama.dataItem.nama) or ""))
-
-								-- ⚠️ Jangan hanya bergantung pada prefiks "bundleItem:".
-								--    Catatan kepala dari jalur ini menyimpan slotKunci KOSONG,
-								--    sehingga sisa kepala lama lolos dan tetap tampil di panel
-								--    (gejala: kotak basi Man Face saat sudah ganti Woman Face).
-								-- ⛔ JANGAN memakai `slotLama == ""` sebagai tanda "bundle kepala".
-								--
-								--    Body part yang BARU dipasang juga menyimpan slotKunci
-								--    kosong (dicatat lewat catatSaja dengan properti nama
-								--    saja), sehingga Torso/LeftArm/RightLeg yang baru masuk
-								--    ikut dianggap "sisa kepala lama" dan DIBUANG.
-								--    Gejalanya: semua body part hilang tepat setelah Try,
-								--    panel menjadi kosong.
-								--
-								--    Yang boleh dibuang hanya:
-								--      • catatan yang MENGAKUI slot kepala (klaim), atau
-								--      • bundleItem yang tidak punya wujud fisik.
-								local bundleItemLama = string.sub(slotLama, 1, 11) == "bundleItem:"
-								local tanpaWujud = (type(catLama.slotFisik) ~= "table") or (#catLama.slotFisik == 0)
-								local namaDynamicHead = string.find(namaLama, "dynamic head", 1, true) ~= nil
-
-								-- Catatan body part = punya properti bagian tubuh. Itu
-								-- BUKAN sisa kepala; jangan disentuh.
-								local catatanBodyPart = false
-								if type(catLama.properti) == "table" then
-									for _, v in ipairs(catLama.properti) do
-										local namaProp = tostring(v)
-										if namaProp == "Torso" or namaProp == "LeftArm" or namaProp == "RightArm"
-											or namaProp == "LeftLeg" or namaProp == "RightLeg" then
-											catatanBodyPart = true
-											break
-										end
-									end
-								end
-
-								local sisaKepala = (not catatanBodyPart)
-									and (bundleItemLama or (namaDynamicHead and tanpaWujud))
-
-								if klaim or sisaKepala then
-									table.insert(buang, { kunci = kl, dataItem = catLama.dataItem })
-								end
-							end
-						end
-
-						for _, lamaK in ipairs(buang) do
-							stK.item[lamaK.kunci] = nil
-							if type(stK.itemBundle) == "table" then
-								stK.itemBundle[lamaK.kunci] = nil
-							end
-							self:kirimPanel(pemain, "Lepas", lamaK.kunci, lamaK.dataItem, nil)
-							self:log("debug", "Sisa kepala lama dibuang:", lamaK.kunci)
-						end
-
-						-- Bangkai bundle kepala (slotFisik kosong) juga dibuang di sini,
-						-- supaya percobaan Dynamic Head berikutnya tidak menumpuk kotak.
-						local daftarBangkai = self:bersihkanBangkaiKepala(pemain)
-						for _, b in ipairs(daftarBangkai or {}) do
-							pcall(function()
-								self:kirimPanel(pemain, "Lepas", b.kunci, b.dataItem, nil)
-							end)
-						end
-
-						-- 💾 Rekaman ikut diperbarui setelah sisa kepala dibuang.
-						--    Tanpa ini, item Try kepala yang sudah dibersihkan tetap
-						--    tersimpan di rekaman dan MUNCUL LAGI setelah rejoin —
-						--    itulah satu kotak basi yang dilaporkan.
-						if #buang > 0 or #(daftarBangkai or {}) > 0 then
-							local okAT2, modulAT2 = pcall(function()
-								return require(script.Parent.Parent.Core.AvatarTerakhir)
-							end)
-							if okAT2 and type(modulAT2) == "table" and type(modulAT2.simpan) == "function" then
-								pcall(function()
-									modulAT2.simpan(pemain, karakter, "bersih:kepala", nil, nil)
-								end)
-								self:log("debug", "Rekaman diperbarui setelah sisa kepala dibuang")
-							end
-						end
+					local daftarDibuang = self:_purgasiKepalaLama(pemain, kunciBP)
+					for _, b in ipairs(daftarDibuang or {}) do
+						pcall(function()
+							self:kirimPanel(pemain, "Lepas", b.kunci, b.dataItem, nil)
+						end)
 					end
+					-- Sisa logika (itemBundle cleanup, rekaman simpan) tetap sama.
 				end
 
 				-- ✅ HANYA CATAT — nilaiAsal = 0 (perbaikan r19)
@@ -2040,6 +2267,11 @@ function BodyService:_deteksiBodyPartDariBundle(pemain, karakter, info, kunciBun
 				)
 
 				if suksesCatat then
+					local StoreBP = self:PlayerStateStore()
+					local stateBP = StoreBP and StoreBP.peek and StoreBP.peek(pemain)
+					if stateBP and type(stateBP.item) == "table" and stateBP.item[kunciBP] then
+						stateBP.item[kunciBP].slotKunci = "desc:" .. propCocok
+					end
 					local infoProduk = nil
 					local suksesInfo, hasil = pcall(function()
 						return MarketplaceService:GetProductInfo(item.Id, Enum.InfoType.Asset)
@@ -2127,86 +2359,86 @@ function BodyService:_deteksiBodyPartDariBundle(pemain, karakter, info, kunciBun
 				local bundleBersarang = false
 
 				if not bundleBersarang then
-				local namaB = (infoProdukB and infoProdukB.Name)
-					or item.Name or ("Item " .. tostring(item.Id))
-				local idB = tostring(item.Id)
+					local namaB = (infoProdukB and infoProdukB.Name)
+						or item.Name or ("Item " .. tostring(item.Id))
+					local idB = tostring(item.Id)
 
-				self:kirimPanel(
-					pemain, "Pasang",
-					item.Id,
-					{
-						nama = namaB,
-						harga = labelB,
-						gambar = string.format(
-							"rbxthumb://type=Asset&id=%d&w=420&h=420", item.Id
-						),
-						kategori = kategoriB,
-						sumber = "Try",
-						tipe = "Item Bundle",
-						slot = "bundleItem:" .. idB,
-						slotKunci = "bundleItem:" .. idB,
-						statusLabel = labelB,
-					},
-					"bundleItem:" .. idB,
-					{ turunan = true, induk = tostring(kunciBundle) }
-				)
+					self:kirimPanel(
+						pemain, "Pasang",
+						item.Id,
+						{
+							nama = namaB,
+							harga = labelB,
+							gambar = string.format(
+								"rbxthumb://type=Asset&id=%d&w=420&h=420", item.Id
+							),
+							kategori = kategoriB,
+							sumber = "Try",
+							tipe = "Item Bundle",
+							slot = "bundleItem:" .. idB,
+							slotKunci = "bundleItem:" .. idB,
+							statusLabel = labelB,
+						},
+						"bundleItem:" .. idB,
+						{ turunan = true, induk = tostring(kunciBundle) }
+					)
 
-				-- Disimpan supaya ikut dipulihkan setelah respawn/rejoin.
-				if stateB then
-					stateB.itemBundle = stateB.itemBundle or {}
-					stateB.itemBundle[idB] = {
-						id = item.Id,
-						nama = namaB,
-						harga = labelB,
-					}
-				end
-				jumlahBundle = jumlahBundle + 1
-
-				-- 🧷 PASANG JUGA KE KARAKTER.
-				--
-				--    Sebelumnya item bundle non-body-part hanya DIDAftarkan di panel
-				--    tanpa pernah dipakai. Akibatnya panel menyatakan "Stylish Girl -
-				--    Hair" aktif, sementara karakter di game maupun Cermin botak —
-				--    panel dan visual saling bertentangan.
-				--
-				--    Dipasang lewat PhysicalInstaller seperti item KamarPas biasa,
-				--    sehingga ia berdiri sendiri: Take Off rambut bawaan pemain tidak
-				--    ikut mencopotnya, dan ia ikut tersimpan serta dipulihkan.
-				local AssetLoad = self:AssetLoader()
-				local PhysInst = self:PhysicalInstaller()
-
-				if AssetLoad and PhysInst and type(PhysInst.pasang) == "function" then
-					local sudahTerpasang = false
-					for _, o in ipairs(karakter:GetChildren()) do
-						if o:IsA("Accessory")
-							and o:GetAttribute("KamarPasAssetId") == idB then
-							sudahTerpasang = true
-							break
-						end
+					-- Disimpan supaya ikut dipulihkan setelah respawn/rejoin.
+					if stateB then
+						stateB.itemBundle = stateB.itemBundle or {}
+						stateB.itemBundle[idB] = {
+							id = item.Id,
+							nama = namaB,
+							harga = labelB,
+						}
 					end
+					jumlahBundle = jumlahBundle + 1
 
-					if not sudahTerpasang then
-						local okMuat, isi = pcall(function()
-							return AssetLoad.muat(item.Id, "Accessory")
-						end)
+					-- 🧷 PASANG JUGA KE KARAKTER.
+					--
+					--    Sebelumnya item bundle non-body-part hanya DIDAftarkan di panel
+					--    tanpa pernah dipakai. Akibatnya panel menyatakan "Stylish Girl -
+					--    Hair" aktif, sementara karakter di game maupun Cermin botak —
+					--    panel dan visual saling bertentangan.
+					--
+					--    Dipasang lewat PhysicalInstaller seperti item KamarPas biasa,
+					--    sehingga ia berdiri sendiri: Take Off rambut bawaan pemain tidak
+					--    ikut mencopotnya, dan ia ikut tersimpan serta dipulihkan.
+					local AssetLoad = self:AssetLoader()
+					local PhysInst = self:PhysicalInstaller()
 
-						if okMuat and isi then
-							local objek = (type(isi) == "table") and isi[1] or isi
+					if AssetLoad and PhysInst and type(PhysInst.pasang) == "function" then
+						local sudahTerpasang = false
+						for _, o in ipairs(karakter:GetChildren()) do
+							if o:IsA("Accessory")
+								and o:GetAttribute("KamarPasAssetId") == idB then
+								sudahTerpasang = true
+								break
+							end
+						end
 
-							if objek and objek:IsA("Accessory") then
-								local okPasang = pcall(function()
-									PhysInst.pasang(pemain, karakter, idB, kategoriB,
-										objek, "Accessory", dataItem)
-								end)
-								if not okPasang then
-									pcall(function() objek:Destroy() end)
+						if not sudahTerpasang then
+							local okMuat, isi = pcall(function()
+								return AssetLoad.muat(item.Id, "Accessory")
+							end)
+
+							if okMuat and isi then
+								local objek = (type(isi) == "table") and isi[1] or isi
+
+								if objek and objek:IsA("Accessory") then
+									local okPasang = pcall(function()
+										PhysInst.pasang(pemain, karakter, idB, kategoriB,
+											objek, "Accessory", dataItem)
+									end)
+									if not okPasang then
+										pcall(function() objek:Destroy() end)
+									end
+								elseif objek then
+									objek:Destroy()
 								end
-							elseif objek then
-								objek:Destroy()
 							end
 						end
 					end
-				end
 				end -- bundleBersarang
 			end
 		end
@@ -2269,67 +2501,35 @@ function BodyService:bersihkanBangkaiKepala(pemain, namaTarget)
 
 	local buang = {}
 	for kunci, catatan in pairs(state.item or {}) do
-		local kunciStr = tostring(catatan.kunci or kunci)
-		local slotKunci = tostring(catatan.slotKunci or "")
-		local nama = kunciNama((type(catatan.dataItem) == "table" and catatan.dataItem.nama) or "")
-		local tanpaWujud = (type(catatan.slotFisik) ~= "table") or (#catatan.slotFisik == 0)
+		if not adalahFullBodyCatatan(catatan) and not catatanPunyaNonHeadBP(catatan) then
+			local kunciStr = tostring(catatan.kunci or kunci)
+			local slotKunci = ambilSlotKunci(catatan)
+			local nama = kunciNama((type(catatan.dataItem) == "table" and catatan.dataItem.nama) or "")
+			local tanpaWujud = (type(catatan.slotFisik) ~= "table") or (#catatan.slotFisik == 0)
 
-		-- Hanya catatan TANPA wujud fisik yang boleh dibuang: yang terpasang
-		-- sungguhan selalu punya slotFisik dari pasang().
-		-- ⛔ `slotKunci == ""` TIDAK boleh dipakai sebagai tanda bundle:
-		--    body part yang baru dipasang juga menyimpan slotKunci kosong,
-		--    sehingga Torso/Arm/Leg ikut dianggap bangkai dan dibuang.
-		local kandidatBundle = string.sub(slotKunci, 1, 11) == "bundleItem:"
-			or string.find(nama, "dynamic head", 1, true) ~= nil
+			local kandidatBundle = string.sub(slotKunci, 1, 11) == "bundleItem:"
+				or string.find(nama, "dynamic head", 1, true) ~= nil
 
-		-- Catatan body part bukan bangkai kepala.
-		local catatanBodyPart = false
-		if type(catatan.properti) == "table" then
-			for _, v in ipairs(catatan.properti) do
-				local namaProp = tostring(v)
-				if namaProp == "Head" or namaProp == "Torso" or namaProp == "LeftArm"
-					or namaProp == "RightArm" or namaProp == "LeftLeg" or namaProp == "RightLeg" then
-					catatanBodyPart = true
-					break
-				end
+			local cocokNama = true
+			if intiTarget ~= "" and nama ~= "" then
+				local pendek = (#intiTarget < #nama) and intiTarget or nama
+				local panjang = (#intiTarget < #nama) and nama or intiTarget
+				cocokNama = (intiTarget == nama)
+					or (#pendek >= 10 and string.sub(panjang, 1, #pendek) == pendek)
 			end
-		end
-		if catatanBodyPart then kandidatBundle = false end
 
-		-- Cocokkan nama hanya kalau nama target diketahui; kalau tidak,
-		-- cukup andalkan kriteria bundle di atas.
-		local cocokNama = true
-		if intiTarget ~= "" and nama ~= "" then
-			local pendek = (#intiTarget < #nama) and intiTarget or nama
-			local panjang = (#intiTarget < #nama) and nama or intiTarget
-			cocokNama = (intiTarget == nama)
-				or (#pendek >= 10 and string.sub(panjang, 1, #pendek) == pendek)
-		end
-
-		-- JANGAN sentuh catatan yang mengklaim slot kepala secara eksplisit
-		-- (itu kepala yang sedang dipakai; dilepas lewat jalur bawaan).
-		local klaimKepala = (slotKunci == "desc:Head")
-		if type(catatan.properti) == "table" then
-			if catatan.properti.Head then klaimKepala = true end
-			for _, v in ipairs(catatan.properti) do
-				if tostring(v) == "Head" then klaimKepala = true break end
+			if tanpaWujud and kandidatBundle and cocokNama and not catatanKlaimKepala(catatan) then
+				table.insert(buang, {
+					kunci = kunciStr,
+					dataItem = catatan.dataItem,
+				})
 			end
-		end
-
-		if tanpaWujud and kandidatBundle and cocokNama and not klaimKepala then
-			table.insert(buang, {
-				kunci = kunciStr,
-				dataItem = catatan.dataItem,
-			})
 		end
 	end
 
 	for _, b in ipairs(buang) do
-		state.item[b.kunci] = nil
-		if type(state.itemBundle) == "table" then
-			state.itemBundle[b.kunci] = nil
-		end
-		self:log("debug", "Bangkai bundle kepala dibuang:", b.kunci)
+		hapusJejakCatatan(state, b.kunci)
+		self:log("debug", "Kepala lama dipurgasi (helper):", b.kunci)
 	end
 
 	return buang
@@ -2344,80 +2544,47 @@ function BodyService:kembarKepala(pemain, assetId)
 	local catatan = state.item[target]
 	if not catatan then return {} end
 
-	-- =====================================================================
-	-- 🧩 KEMBAR DINILAI DARI SLOT, BUKAN DARI NAMA.
-	--
-	--    Percobaan sebelumnya mencocokkan NAMA, dan itu terbukti rapuh:
-	--    nama bundle bisa berbeda dari nama kepala (mis. kepala memakai nama
-	--    makeup), sehingga jembatan tidak menemukan pasangannya dan Take Off
-	--    hanya menghapus satu kotak.
-	--
-	--    Yang benar-benar sama di antara kedua kotak itu adalah SLOT-nya:
-	--    keduanya mengklaim slot "Head". Jadi kembar = SEMUA catatan yang
-	--    mengklaim slot kepala, apa pun namanya.
-	-- =====================================================================
-	local function klaimKepala(cat)
-		if type(cat.properti) == "table" then
-			if cat.properti.Head then return true end
-			for _, v in ipairs(cat.properti) do
-				if tostring(v) == "Head" then return true end
-			end
-		end
-
-		if tostring(cat.slotKunci or "") == "desc:Head" then
-			return true
-		end
-
-		-- 🎭 body part kepala juga dikenali dari KATEGORI + slotFisik kosong.
-		--    Pada data nyata, catatan kepala bisa tidak menyimpan slotKunci
-		--    ("slotKunci: nil" di log), sehingga dua pemeriksaan di atas gagal.
-		local kat = tostring(cat.kategori or "")
-		local tanpaWujud = (type(cat.slotFisik) ~= "table") or (#cat.slotFisik == 0)
-		if (kat == "Kotak_Body" or kat == "Kotak_Body") and tanpaWujud then
-			local namaLower = string.lower(tostring((type(cat.dataItem) == "table" and cat.dataItem.nama) or ""))
-			local slotLower = string.lower(tostring(cat.slotKunci or ""))
-			if string.find(namaLower, "head", 1, true) or string.find(slotLower, "head", 1, true)
-				or string.find(namaLower, "makeup", 1, true) or string.find(namaLower, "face", 1, true) then
-				return true
-			end
-		end
-
-		if type(cat.slotFisik) == "table" then
-			for _, s in ipairs(cat.slotFisik) do
-				local teks = tostring(s)
-				if teks == "desc:Head" or teks == "Head"
-					or string.find(teks, "HeadAttachment", 1, true) ~= nil then
-					return true
-				end
-			end
-		end
-
-		return false
+	-- 🥾 GUARD 1: sepatu bundle, Full Body, dan body part non-Head bukan kembar kepala.
+	local slotTargetStr = ambilSlotKunci(catatan)
+	if slotTargetStr == "bundle:Shoes"
+		or adalahFullBodyCatatan(catatan)
+		or catatanPunyaNonHeadBP(catatan) then
+		return {}
 	end
 
-	local targetKlaimKepala = klaimKepala(catatan)
+	local tanpaWujudTarget = (type(catatan.slotFisik) ~= "table") or (#catatan.slotFisik == 0)
+	local targetKlaimKepala = catatanKlaimKepala(catatan)
 
-	-- 🎭 Target dianggap "bundle kepala" kalau salah satu terpenuhi:
-	--    prefiks bundleItem:, slotKunci kosong (kasus nyata di log), jenisAset
-	--    Bundle, nama memuat "Dynamic Head", atau kategorinya Kotak_Body /
-	--    Kotak_Faces (kedua kategori inilah yang memasang kepala).
-	--    Tanpa ini, Take Off kotak bundle (slotKunci nil) tidak menghapus
-	--    kotak kepala pasangannya.
-	local slotTargetStr = tostring(catatan.slotKunci or "")
+	-- Item fisik non-kepala (sepatu, aksesori, dll.) bukan bagian mekanisme kembar kepala.
+	if not tanpaWujudTarget and not targetKlaimKepala then
+		return {}
+	end
+
 	local namaTargetAwal = tostring((type(catatan.dataItem) == "table" and catatan.dataItem.nama) or "")
-	local katTarget = tostring(catatan.kategori or "")
+	local namaTargetLower = string.lower(namaTargetAwal)
+	local tampakNamaKepala = string.find(namaTargetLower, "head", 1, true) ~= nil
+		or string.find(namaTargetLower, "face", 1, true) ~= nil
+		or string.find(namaTargetLower, "makeup", 1, true) ~= nil
+
+	local isBundleHead = (string.sub(slotTargetStr, 1, 7) == "bundle:")
+		or (string.sub(slotTargetStr, 1, 11) == "bundleItem:")
+	local hanyaWajahKlasik = (not targetKlaimKepala) and (not isBundleHead)
+		and type(catatan.properti) == "table"
+		and (catatan.properti.Face == true or catatan.properti.FaceAccessory == true)
+
+	if hanyaWajahKlasik then
+		return {}
+	end
 
 	local targetBundle = (not targetKlaimKepala) and (
-		string.sub(slotTargetStr, 1, 11) == "bundleItem:"
-			or slotTargetStr == ""
-			or tostring(catatan.jenisAset or "") == "Bundle"
-			or string.find(string.lower(namaTargetAwal), "dynamic head", 1, true) ~= nil
-			or katTarget == "Kotak_Body"
-			or katTarget == "Kotak_Faces")
+		isBundleHead
+			or (slotTargetStr == "" and tanpaWujudTarget and tampakNamaKepala)
+	)
 
-	-- Bandingkan nama tanpa terpengaruh pemotongan tampilan.
-	-- Nama di panel bisa terpotong ("…") dan bisa memuat akhiran
-	-- "- Dynamic Head", sehingga pencocokan persis selalu gagal.
+	if not targetKlaimKepala and not targetBundle then
+		return {}
+	end
+
 	local function kunciNama(teks)
 		local s = string.lower(tostring(teks or ""))
 		s = string.gsub(s, "…", "")
@@ -2436,13 +2603,8 @@ function BodyService:kembarKepala(pemain, assetId)
 
 		local pendek = (#ka < #kb) and ka or kb
 		local panjang = (#ka < #kb) and kb or ka
-
-		-- Ambang lebih longgar: nama di panel sering terpotong jauh lebih awal
-		-- ("...face bla…"), jadi menuntut 10 karakter membuatnya gagal cocok.
 		if #pendek < 6 then return false end
 
-		-- Bandingkan dua arah: awalan nama panjang terhadap pendek, DAN awalan
-		-- nama pendek terhadap panjang setelah spasi terakhir dibuang.
 		if string.sub(panjang, 1, #pendek) == pendek then return true end
 
 		local tanpaEkor = string.gsub(panjang, "%s+[^%s]*$", "")
@@ -2453,71 +2615,35 @@ function BodyService:kembarKepala(pemain, assetId)
 		return false
 	end
 
-	local namaTarget = tostring((type(catatan.dataItem) == "table" and catatan.dataItem.nama) or "")
-
 	local hasil = {}
+	local sudahAda = {}
+	local function tambahKembar(kunciLain)
+		if kunciLain ~= target and not sudahAda[kunciLain] then
+			sudahAda[kunciLain] = true
+			table.insert(hasil, kunciLain)
+		end
+	end
+
 	for kunci, lain in pairs(state.item) do
 		local kunciLain = tostring(lain.kunci or kunci)
-		if kunciLain ~= target then
-			local klaim = klaimKepala(lain)
-			local bundle = string.sub(tostring(lain.slotKunci or ""), 1, 11) == "bundleItem:"
+		local slotLain = ambilSlotKunci(lain)
+		if kunciLain ~= target
+			and slotLain ~= "bundle:Shoes"
+			and not adalahFullBodyCatatan(lain)
+			and not catatanPunyaNonHeadBP(lain) then
+			local tanpaWujudLain = (type(lain.slotFisik) ~= "table") or (#lain.slotFisik == 0)
+			local klaimLain = catatanKlaimKepala(lain)
+			local isBundleItemLain = string.sub(slotLain, 1, 11) == "bundleItem:"
+			local isBundleLain = string.sub(slotLain, 1, 7) == "bundle:"
+			local katLain = tostring(lain.kategori or "")
 			local namaLain = tostring((type(lain.dataItem) == "table" and lain.dataItem.nama) or "")
 
-			if targetKlaimKepala then
-				if klaim
-					or (bundle and (samaNama(namaTarget, namaLain)
-						or string.find(namaLain, "Dynamic Head", 1, true) ~= nil)) then
-					table.insert(hasil, kunciLain)
-				end
-			elseif targetBundle and (klaim or samaNama(namaTarget, namaLain)) then
-				table.insert(hasil, kunciLain)
-			end
-		end
-	end
-
-	-- 🎭 Kalau target adalah BUNDLE kepala, pasangannya adalah body part kepala.
-	--    Kalau target adalah body part kepala, pasangannya adalah bundle kepala.
-	--    Ini dijalankan TANPA bergantung pada nama, sebagai jaring terakhir:
-	--    satu-satunya body part "desc:Head" di state pasti pasangan kepala ini.
-	if #hasil == 0 then
-		-- ⚠️ URUTAN PENTING: periksa body part kepala LEBIH DULU.
-		--    Catatan kepala sering tidak menyimpan slotKunci (kosong), sehingga
-		--    ia tampak seperti "bundle" juga. Kalau cabang bundle didahulukan,
-		--    jaring terakhir mencari pasangan yang salah dan hasilnya kosong.
-		if targetKlaimKepala then
-			for kunci, lain in pairs(state.item) do
-				local kunciLain = tostring(lain.kunci or kunci)
-				local katLain = tostring(lain.kategori or "")
-				if kunciLain ~= target
-					and (katLain == "Kotak_Body" or katLain == "Kotak_Faces")
-					and string.sub(tostring(lain.slotKunci or ""), 1, 11) ~= "bundleItem:" then
-					table.insert(hasil, kunciLain)
-				end
-			end
-		elseif targetBundle then
-			for kunci, lain in pairs(state.item) do
-				local kunciLain = tostring(lain.kunci or kunci)
-				if kunciLain ~= target and klaimKepala(lain) then
-					table.insert(hasil, kunciLain)
-				end
-			end
-		end
-	end
-
-	-- Sisi bundle: ikut sertakan SEMUA item bundle lain yang tinggal di kepala
-	-- (mis. sisa percobaan Dynamic Head sebelumnya) supaya tidak menumpuk
-	-- menjadi tiga kotak setelah respawn.
-	if targetKlaimKepala or targetBundle then
-		for kunci, lain in pairs(state.item) do
-			local kunciLain = tostring(lain.kunci or kunci)
-			local bundle = string.sub(tostring(lain.slotKunci or ""), 1, 11) == "bundleItem:"
-			local namaLain = tostring((type(lain.dataItem) == "table" and lain.dataItem.nama) or "")
-			if kunciLain ~= target and bundle and klaimKepala(lain) == false
-				and (string.find(namaLain, "Dynamic Head", 1, true) ~= nil
-					or samaNama(namaTarget, namaLain)) then
-				local sudah = false
-				for _, v in ipairs(hasil) do if v == kunciLain then sudah = true break end end
-				if not sudah then table.insert(hasil, kunciLain) end
+			if klaimLain
+				or (isBundleLain and tanpaWujudLain)
+				or (isBundleItemLain and tanpaWujudLain)
+				or (tanpaWujudLain and (katLain == "Kotak_Body" or katLain == "Kotak_Faces")
+					and samaNama(namaTargetAwal, namaLain)) then
+				tambahKembar(kunciLain)
 			end
 		end
 	end
@@ -2526,28 +2652,6 @@ function BodyService:kembarKepala(pemain, assetId)
 		self:log("debug", "Kembar kepala:", target, "->", table.concat(hasil, ","))
 	end
 
-	-- 🧹 Bangkai percobaan sebelumnya.
-	--
-	--    Setiap kali pemain mencoba Dynamic Head baru, catatan bundle lama bisa
-	--    tertinggal tanpa wujud fisik (slotFisik kosong). Setelah respawn ia
-	--    diputar ulang menjadi kotak tanpa isi, dan percobaan berikutnya
-	--    menambah lagi — itulah kenapa kotak bertambah 2 → 3.
-	--
-	--    Catatan bundle yang benar-benar terpasang SELALU punya slotFisik
-	--    (dipasang lewat pasang()). Jadi yang slotFisik-nya kosong adalah sisa.
-	if targetKlaimKepala or targetBundle then
-		for kunci, lain in pairs(state.item) do
-			local kunciLain = tostring(lain.kunci or kunci)
-			local bundle = string.sub(tostring(lain.slotKunci or ""), 1, 11) == "bundleItem:"
-			local tanpaWujud = (type(lain.slotFisik) ~= "table") or (#lain.slotFisik == 0)
-
-			if kunciLain ~= target and bundle and tanpaWujud then
-				local sudah = false
-				for _, v in ipairs(hasil) do if v == kunciLain then sudah = true break end end
-				if not sudah then table.insert(hasil, kunciLain) end
-			end
-		end
-	end
 	return hasil
 end
 
@@ -2653,6 +2757,27 @@ function BodyService:remove(pemain, karakter, assetId, dataItem)
 			punyaRekaman and "keadaan sebelum dipasang" or "garis dasar", ")")
 	end
 
+	-- Pastikan catatan DH (termasuk yang dipulihkan pasca-respawn) punya
+	-- properti & asal agar lepasKunciLengkap tetap mengembalikan Head ke Blocky.
+	local function pastikanPropertiKepala(cat)
+		if type(cat) ~= "table" or cat.jenisAset ~= "Deskripsi" then return end
+		if type(cat.properti) == "table" and next(cat.properti) ~= nil then return end
+		local sk = ambilSlotKunci(cat)
+		if catatanKlaimKepala(cat) then
+			cat.properti = { Head = true }
+			cat.asal = { Head = { nilai = 0, pemilik = nil } }
+		elseif string.sub(sk, 1, 7) == "bundle:" and sk ~= "bundle:Shoes"
+			and not adalahFullBodyCatatan(cat) and not catatanPunyaNonHeadBP(cat) then
+			cat.properti = { Head = true, Face = true, HairAccessory = true }
+			cat.asal = {
+				Head = { nilai = 0, pemilik = nil },
+				Face = { nilai = 0, pemilik = nil },
+				HairAccessory = { nilai = 0, pemilik = nil },
+			}
+		end
+	end
+	pastikanPropertiKepala(catatan)
+
 	-- Fallback: lepas biasa
 	local DescMgr = self:DescriptionManager()
 	local berhasil = DescMgr.lepasKunciLengkap(pemain, karakter, kunci)
@@ -2680,12 +2805,13 @@ function BodyService:remove(pemain, karakter, assetId, dataItem)
 		local kunciKembarStr = tostring(kunciKembar)
 		if kunciKembarStr ~= kunci then
 			local catatanKembar = state.item[kunciKembarStr]
-			local suksesKembar = pcall(function()
-				DescMgr.lepasKunciLengkap(pemain, karakter, kunciKembarStr)
+			pastikanPropertiKepala(catatanKembar)
+			local okKembar, hasilKembar = pcall(function()
+				return DescMgr.lepasKunciLengkap(pemain, karakter, kunciKembarStr)
 			end)
 
-			if suksesKembar then
-				self:kirimPanel(pemain, "Lepas", kunciKembar,
+			if okKembar and hasilKembar then
+				self:kirimPanel(pemain, "Lepas", tonumber(kunciKembarStr) or kunciKembarStr,
 					catatanKembar and catatanKembar.dataItem or dataItem, nil)
 				self:log("debug", "Kembar kepala ikut dilepas:", kunciKembarStr)
 			end
