@@ -920,6 +920,13 @@ function BodyService:kirimProfilLengkap(pemain, karakter, rekaman, entriBarang)
 				bersih = string.gsub(bersih, "%s*%-%s*Head%s*$", "")
 				namaKepala = bersih
 			end
+			-- ADDED: a Full Body bundle's own head keeps its real asset name ("<Bundle> - Dynamic Head").
+			--        The shared-name rule is only for a twin-box Dynamic Head.
+			if type(rekaman) == "table" and type(rekaman.bungkus) == "table"
+				and type(infoKepala.nama) == "string" and namaDariBungkus
+				and string.sub(infoKepala.nama, 1, #namaDariBungkus) == namaDariBungkus then
+				namaKepala = infoKepala.nama
+			end
 		end
 	end
 
@@ -1009,11 +1016,22 @@ function BodyService:kirimProfilLengkap(pemain, karakter, rekaman, entriBarang)
 
 		-- ⛔ Catatan semu dari alur bawaan ("bawaan:<id>") bukan item sungguhan:
 		--    tidak punya nama/gambar asli, dan dulu muncul sebagai kotak kosong.
-		local animasiBasi = (e.kategori == "Kotak_Animations")
+				local animasiBasi = (e.kategori == "Kotak_Animations")
 			and not animasiSah[kunciStr] and kunciStr ~= emoteSah
 
+		-- ADDED: a previous head (replaced by a new Dynamic Head) is a ghost record.
+		--        Only the current prop.Head is a valid head box.
+		local kepalaBasi = false
+		if IA and e.kategori ~= "Kotak_Animations" then
+			local i0 = IA.lengkap(kunciStr, nil, nil)
+			if i0 and (i0.tipe == "Dynamic Head" or i0.tipe == "Kepala")
+				and tonumber(kunciStr) ~= tonumber(prop.Head) then
+				kepalaBasi = true
+			end
+		end
+
 		if string.sub(kunciStr, 1, 7) ~= "bawaan:" and not idSudah[kunciStr]
-			and not animasiBasi then
+			and not animasiBasi and not kepalaBasi then
 			local di = e.dataItem
 			if type(di) ~= "table" then di = {} end
 			di.sumber = di.sumber or "Try"
