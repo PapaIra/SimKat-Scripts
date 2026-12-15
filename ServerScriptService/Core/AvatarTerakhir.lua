@@ -650,7 +650,12 @@ function AvatarTerakhir.init(deps)
 	end)
 
 	Players.PlayerRemoving:Connect(function(pemain)
-		if pemain.Character then
+		-- ADDED: temporary diagnostic, remove after the test.
+		log("info", "DIAG keluar | Character:", tostring(pemain.Character),
+			"| cache ada:", tostring(cache[uid(pemain)] ~= nil),
+			"| menunggu tulis:", tostring(tulisMenunggu[uid(pemain)] == true))
+	
+			if pemain.Character then
 			local ok, err = pcall(function()
 				AvatarTerakhir.simpanSekarang(pemain, pemain.Character, "keluar")
 			end)
@@ -721,11 +726,27 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 	if type(PStore) == "table" and type(PStore.bawaanDibuang) == "function" then
 		local buang = PStore.bawaanDibuang(pemain)
 		if type(buang) == "table" and type(data.prop) == "table" then
+			-- ADDED: a property is only "removed default" while it still holds the baseline value.
+			--        If a Try item now occupies it (e.g. a new Dynamic Head), keep it.
+			local sPeek = PStore.peek and PStore.peek(pemain)
+			local dasar = sPeek and sPeek.garisDasar
+			local dipertahankan = {}
 			local jumlahBuah = 0
 			for prop, nilai in pairs(buang) do
 				if nilai == true and data.prop[prop] ~= nil then
-					data.prop[prop] = 0
-					jumlahBuah = jumlahBuah + 1
+					local sekarang = tonumber(data.prop[prop])
+					local nilaiDasar = nil
+					if dasar then
+						local okB, v = pcall(function() return dasar[prop] end)
+						if okB then nilaiDasar = v end
+					end
+					if sekarang and sekarang > 0 and nilaiDasar ~= nil
+						and sekarang ~= tonumber(nilaiDasar) then
+						dipertahankan[prop] = true
+					else
+						data.prop[prop] = 0
+						jumlahBuah = jumlahBuah + 1
+					end
 				end
 			end
 			if jumlahBuah > 0 then
@@ -733,7 +754,9 @@ local function lengkapiBarang(pemain, data, dataItem, assetId, karakter)
 			end
 			data.bawaanDibuang = {}
 			for prop, nilai in pairs(buang) do
-				if nilai == true then data.bawaanDibuang[prop] = true end
+				if nilai == true and not dipertahankan[prop] then
+					data.bawaanDibuang[prop] = true
+				end
 			end
 		end
 	end
@@ -913,6 +936,15 @@ end
 -- =============================================================================
 function AvatarTerakhir.simpanSekarang(pemain, karakter, alasan)
 	if not pemain then return false end
+
+	-- ADDED: if the item state is already gone, keep the cached record instead of a stripped one.
+	if alasan == "keluar" and not (PlayerStateStore and PlayerStateStore.peek(pemain)) then
+		local lama = cache[uid(pemain)]
+		if lama then tulisSekarang(uid(pemain), lama) end
+		return lama ~= nil
+	end
+
+	local desc = ambilDeskripsi(karakter or pemain.Character)
 
 	local desc = ambilDeskripsi(karakter or pemain.Character)
 	if not desc then
