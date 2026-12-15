@@ -51,12 +51,16 @@ local NAMA_TIPE = {
 	[46] = "Aksesori Belakang",
 	[47] = "Aksesori Pinggang",
 	[61] = "Emote",
-	[64] = "T-Shirt Klasik",
-	[65] = "Baju Klasik",
-	[66] = "Celana Klasik",
-	[67] = "Badan",
-	[68] = "Bundel",
-	[78] = "Model",
+	[64] = "Kaos 3D",
+	[65] = "Kemeja 3D",
+	[66] = "Celana 3D",
+	[67] = "Jaket",
+	[68] = "Sweater",
+	[69] = "Celana Pendek",
+	[70] = "Sepatu Kiri",
+	[71] = "Sepatu Kanan",
+	[72] = "Dress / Rok",
+	[79] = "Dynamic Head",
 }
 
 -- Status harga mengikuti gaya yang sudah dipakai BodyService & AnimationsService
