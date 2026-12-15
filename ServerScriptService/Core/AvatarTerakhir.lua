@@ -650,10 +650,7 @@ function AvatarTerakhir.init(deps)
 	end)
 
 	Players.PlayerRemoving:Connect(function(pemain)
-		-- ADDED: temporary diagnostic, remove after the test.
-		log("info", "DIAG keluar | Character:", tostring(pemain.Character),
-			"| cache ada:", tostring(cache[uid(pemain)] ~= nil),
-			"| menunggu tulis:", tostring(tulisMenunggu[uid(pemain)] == true))
+		
 	
 			if pemain.Character then
 			local ok, err = pcall(function()
