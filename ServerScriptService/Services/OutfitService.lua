@@ -1,7 +1,7 @@
 -- =============================================================================
 -- 👗 OUTFIT SERVICE — SIMPAN & MUAT OUTFIT PEMAIN
 --    ModuleScript di ServerScriptService.Services
---    Versi: v1.2-fase1b (CRUD + pakai)
+--    Versi: v1.2-fase1b-offline-safe (CRUD + pakai)
 -- =============================================================================
 --
 --  A slot stores the same record AvatarTerakhir uses, so the apply phase can
@@ -26,7 +26,7 @@ local ServiceBase = require(script.Parent.ServiceBase)
 
 local OutfitService = setmetatable({}, { __index = ServiceBase })
 OutfitService.__index = OutfitService
-OutfitService.VERSI = "v1.2-fase1b"
+OutfitService.VERSI = "v1.2-fase1b-offline-safe"
 
 -- =============================================================================
 -- KONSTANTA
@@ -43,6 +43,7 @@ local VERSI_DATA        = 2
 -- STATE INTERNAL
 -- =============================================================================
 local store = nil
+local modeLokalTanpaPublish = (game.GameId == 0)
 local cache = {}       -- [userId] = { versi, daftar = { ["1"] = entri } }
 local cooldown = {}    -- [userId] = os.clock() of the last write request
 local sibuk = {}       -- [userId] = true while a write or apply is in progress
@@ -57,12 +58,16 @@ function OutfitService.new(deps)
 end
 
 function OutfitService:init()
-	local ok, err = pcall(function()
-		store = DataStoreService:GetDataStore(STORE_NAMA)
-	end)
-	if not ok then
-		self:log("warn", "Gagal inisialisasi DataStore:", tostring(err))
-		store = nil
+	if not modeLokalTanpaPublish then
+		local ok, hasil = pcall(function()
+			return DataStoreService:GetDataStore(STORE_NAMA)
+		end)
+		if ok and hasil then
+			store = hasil
+		else
+			self:log("warn", "Gagal inisialisasi DataStore:", tostring(hasil))
+			store = nil
+		end
 	end
 
 	Players.PlayerRemoving:Connect(function(pemain)
@@ -73,8 +78,56 @@ function OutfitService:init()
 		cooldownPakai[userId] = nil
 	end)
 
-	self:log("info", "OutfitService siap | maks slot:", MAKS_SLOT,
-		"| store:", store and "aktif" or "TIDAK AKTIF")
+	-- === Fase 1c — RemoteEvent handler untuk panel outfit ===
+	local ReplicatedStorage = game:GetService("ReplicatedStorage")
+	local eventOutfit = ReplicatedStorage:FindFirstChild("OutfitAction")
+	if not eventOutfit then
+		eventOutfit = Instance.new("RemoteEvent")
+		eventOutfit.Name = "OutfitAction"
+		eventOutfit.Parent = ReplicatedStorage
+	end
+
+	eventOutfit.OnServerEvent:Connect(function(pemain, aksi, slot, nama)
+		local Bridge = self.deps and self.deps.OutfitPanelBridge
+		if not Bridge then
+			local ok, modul = pcall(function()
+				return require(game.ServerScriptService.Core.OutfitPanelBridge)
+			end)
+			if ok and type(modul) == "table" then Bridge = modul end
+		end
+		if not Bridge then
+			self:log("warn", "OutfitPanelBridge tidak tersedia — respons dilewati")
+			return
+		end
+
+		if aksi == "AmbilSemua" then
+			local daftar, err = self:ambilSemua(pemain)
+			if daftar then
+				Bridge.daftar(pemain, daftar)
+			else
+				Bridge.gagal(pemain, "AmbilSemua", nil, err or "Gagal memuat")
+			end
+
+		elseif aksi == "Pakai" then
+			slot = tonumber(slot)
+			if not slot or slot < 1 or slot > MAKS_SLOT then
+				Bridge.gagal(pemain, "Pakai", slot, "Slot tidak valid")
+				return
+			end
+
+			local sukses, err = self:pakai(pemain, slot)
+			if sukses then
+				Bridge.sukses(pemain, "Pakai", slot)
+			else
+				Bridge.gagal(pemain, "Pakai", slot, err or "Gagal memakai outfit")
+			end
+		end
+	end)
+
+			
+
+self:log("info", "OutfitService siap | maks slot:", MAKS_SLOT,
+	"| store:", store and "aktif" or "MODE LOKAL (memori)")
 end
 
 -- =============================================================================
@@ -122,12 +175,19 @@ local function bersihNama(pemain, nama, slot)
 		s = string.sub(s, 1, utf8.offset(s, MAKS_PANJANG_NAMA + 1) - 1)
 	end
 
+	if modeLokalTanpaPublish or not RunService:IsStudio() then
+		-- Di mode lokal tanpa publish, FilterStringAsync terkadang gagal/timeout di Studio
+		if modeLokalTanpaPublish then
+			return s
+		end
+	end
+
 	-- Player-written text must be filtered before it is displayed.
 	local ok, hasil = pcall(function()
 		return TextService:FilterStringAsync(s, pemain.UserId)
 			:GetNonChatStringForUserAsync(pemain.UserId)
 	end)
-	return ok and hasil or default
+	return ok and hasil or s
 end
 
 -- =============================================================================
@@ -147,9 +207,11 @@ function OutfitService:_baca(pemain)
 	end
 
 	if not ok then
-		self:log("warn", "Gagal membaca outfit:", pemain.Name, "|", tostring(data))
-		if not RunService:IsStudio() then return nil end
-		data = nil -- Studio without API access: memory only
+		if not modeLokalTanpaPublish then
+			self:log("warn", "Gagal membaca outfit:", pemain.Name, "|", tostring(data))
+			if not RunService:IsStudio() then return nil end
+		end
+		data = nil -- Lokal / Studio tanpa API: memori saja
 	end
 
 	local hasil = { versi = VERSI_DATA, daftar = {} }
@@ -176,11 +238,11 @@ function OutfitService:_tulis(pemain, data)
 		end)
 	end
 
-	if not ok and not RunService:IsStudio() then
+	if not ok and not RunService:IsStudio() and not modeLokalTanpaPublish then
 		return false, tostring(err)
 	end
 
-	cache[userId] = data -- only after the write succeeded
+	cache[userId] = data -- hanya setelah sukses atau di mode lokal/Studio
 	return true
 end
 
@@ -276,7 +338,7 @@ local function hitungItem(rekaman)
 		"Shirt", "Pants", "GraphicTShirt", "Face",
 		"HairAccessory", "HatAccessory", "FaceAccessory", "NeckAccessory",
 		"ShouldersAccessory", "FrontAccessory", "BackAccessory", "WaistAccessory",
-	}) do
+		}) do
 		catat(prop[nama])
 	end
 
@@ -464,7 +526,7 @@ function OutfitService:_terapkan(pemain, karakter, rekaman)
 	if not masihSama() then return false, "Karakter berganti, coba lagi" end
 
 	Store.tanamCadangan(pemain, rekaman.barang or {}, rekaman.bagianAnimasi,
-		rekaman.bawaanDibuang)
+	rekaman.bawaanDibuang)
 	local entri = PhysInst.pulihkanCadangan(pemain, karakter)
 	if not masihSama() then return false, "Karakter berganti, coba lagi" end
 	PhysInst.selaraskanAksesori(pemain, karakter)
