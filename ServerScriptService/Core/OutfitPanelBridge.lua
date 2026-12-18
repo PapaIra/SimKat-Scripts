@@ -30,13 +30,18 @@ function OutfitPanelBridge.daftar(pemain, daftar)
 	return OutfitPanelBridge.kirim(pemain, { aksi = "Daftar", daftar = daftar })
 end
 
-function OutfitPanelBridge.sukses(pemain, operasi, slot)
-	return OutfitPanelBridge.kirim(pemain, { aksi = "Sukses", operasi = operasi, slot = slot })
+function OutfitPanelBridge.sukses(pemain, operasi, id)
+	return OutfitPanelBridge.kirim(pemain, {
+		aksi = "Sukses", operasi = operasi, id = id,
+	})
 end
 
-function OutfitPanelBridge.gagal(pemain, operasi, slot, pesan)
-	return OutfitPanelBridge.kirim(pemain, { aksi = "Gagal", operasi = operasi, slot = slot, pesan = pesan })
+function OutfitPanelBridge.gagal(pemain, operasi, id, pesan)
+	return OutfitPanelBridge.kirim(pemain, {
+		aksi = "Gagal", operasi = operasi, id = id,
+		pesan = pesan or "Operasi gagal",
+	})
 end
 
-OutfitPanelBridge.VERSI = "v1.0-fase1c"
+OutfitPanelBridge.VERSI = "v3.0-fase1c"
 return OutfitPanelBridge
