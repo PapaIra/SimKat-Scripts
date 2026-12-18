@@ -1,0 +1,42 @@
+-- ServerScriptService/Core/OutfitPanelBridge (ModuleScript)
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local OutfitPanelBridge = {}
+local Logger = nil
+local remotePanel = nil
+
+function OutfitPanelBridge.init(deps)
+	deps = deps or {}
+	Logger = deps.Logger
+
+	remotePanel = ReplicatedStorage:FindFirstChild("OutfitPanelUpdate")
+	if not remotePanel then
+		remotePanel = Instance.new("RemoteEvent")
+		remotePanel.Name = "OutfitPanelUpdate"
+		remotePanel.Parent = ReplicatedStorage
+		if Logger then Logger.info("OutfitPanelBridge", "RemoteEvent dibuat") end
+	end
+	if Logger then Logger.info("OutfitPanelBridge", "Diinisialisasi") end
+	return remotePanel ~= nil
+end
+
+function OutfitPanelBridge.kirim(pemain, payload)
+	if not remotePanel then return false end
+	local ok = pcall(function() remotePanel:FireClient(pemain, payload) end)
+	return ok
+end
+
+function OutfitPanelBridge.daftar(pemain, daftar)
+	return OutfitPanelBridge.kirim(pemain, { aksi = "Daftar", daftar = daftar })
+end
+
+function OutfitPanelBridge.sukses(pemain, operasi, slot)
+	return OutfitPanelBridge.kirim(pemain, { aksi = "Sukses", operasi = operasi, slot = slot })
+end
+
+function OutfitPanelBridge.gagal(pemain, operasi, slot, pesan)
+	return OutfitPanelBridge.kirim(pemain, { aksi = "Gagal", operasi = operasi, slot = slot, pesan = pesan })
+end
+
+OutfitPanelBridge.VERSI = "v1.0-fase1c"
+return OutfitPanelBridge
