@@ -66,6 +66,7 @@ local PhysicalInstaller  = ambilModul(coreFolder, "PhysicalInstaller")
 local DescriptionManager = ambilModul(coreFolder, "DescriptionManager")
 local BawaanRemover      = ambilModul(coreFolder, "BawaanRemover")
 local AvatarTerakhir     = ambilModul(coreFolder, "AvatarTerakhir")
+local OutfitPanelBridge  = ambilModul(coreFolder, "OutfitPanelBridge")  -- 🆕
 
 if not (PhysicalInstaller and DescriptionManager and BawaanRemover) then
 	warn("[Bootstrap] Satu atau lebih modul Sprint 2B gagal dimuat")
@@ -134,6 +135,8 @@ CoreRegistry.register("BawaanRemover", BawaanRemover, {
 	"BaselineManager", "DescriptionManager", "PhysicalInstaller"
 })
 
+CoreRegistry.register("OutfitPanelBridge", OutfitPanelBridge, { "Logger", "EventBus" })
+
 if AvatarTerakhir then
 	CoreRegistry.register("AvatarTerakhir", AvatarTerakhir, {
 		"Logger", "EventBus", "PlayerStateStore", "BaselineManager"
@@ -157,6 +160,7 @@ local depsService = {
 	DescriptionManager = DescriptionManager,
 	BawaanRemover      = BawaanRemover,
 	AvatarTerakhir     = AvatarTerakhir,  -- ← BARU: dibutuhkan OutfitService
+	OutfitPanelBridge  = OutfitPanelBridge,  -- 🆕 untuk OutfitService
 }
 
 local BodyServiceInstance        = nil
