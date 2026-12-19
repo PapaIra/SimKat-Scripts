@@ -20,7 +20,7 @@ local mainGui = script:FindFirstAncestorOfClass("ScreenGui")
 local panelKonfirmasi = mainGui and mainGui:FindFirstChild("PanelKonfirmasiReset")
 local skripKonfirmasi = panelKonfirmasi and panelKonfirmasi:FindFirstChild("SkripKotakKonfirmasi")
 local bukaDialog = skripKonfirmasi and skripKonfirmasi:FindFirstChild("BukaKonfirmasiReset")
-local hasilEvent = skripKonfirmasi and skripKonfirmasi:FindFirstChild("HasilKonfirmasi")
+local hasilEvent = skripKonfirmasi and skripKonfirmasi:FindFirstChild("HasilKonfirmasi", 5)
 
 -- Menu aktif (dropdown)
 local menuAktif = nil
@@ -40,6 +40,7 @@ local function bukaDialogSimpan()
 		return
 	end
 	local defaultNama = "Outfit " .. (OutfitState.countAktif() + 1)
+	
 	bukaDialog:Fire({
 		judul = "Simpan Outfit",
 		pesan = "Beri nama outfit ini:",
@@ -216,9 +217,7 @@ end
 local function render()
 	tutupMenu()
 	for _, anak in ipairs(scroller:GetChildren()) do
-		if anak:IsA("Frame") and (
-			string.match(anak.Name, "^OutfitCard_") or anak.Name == "OutfitCard_Plus"
-		) then
+		if anak:IsA("GuiObject") and string.match(anak.Name, "^OutfitCard_") then
 			anak:Destroy()
 		end
 	end
@@ -388,7 +387,7 @@ eventPanel.OnClientEvent:Connect(function(data)
 		OutfitState.setDaftar(data.daftar)
 
 	elseif data.aksi == "Sukses" then
-		print("[OutfitPanel] Sukses:", data.operasi, "id:", tostring(data.id))
+		
 		if data.operasi == "Pakai" and OutfitState.getSedangPakai() then
 			OutfitState.setSedangPakai(nil)
 		end
